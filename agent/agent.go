@@ -597,6 +597,21 @@ func (s *Server) setModelOption(rid json.RawMessage, sess *Session, value string
 	opts := s.ConfigOptions(s.sessionMode(sessionID), slug, got.Truth, s.effortValue(sessionID, nil), site)
 	s.result(rid, map[string]any{"configOptions": opts})
 	s.update(sessionID, map[string]any{"sessionUpdate": "config_option_update", "configOptions": opts})
+	if !got.Applied || got.Truth == "recorded_only" {
+		// Never let a recorded-only pick look like the page accepted it.
+		// The picker and this notice both say the page still decides.
+		detail := fmt.Sprintf("%s is recorded for this thread, but the page did not confirm the switch, so the page still decides which model answers.", unionForm(site, slug))
+		if got.Label != "" {
+			detail += fmt.Sprintf(" The page's picker still says %q.", got.Label)
+		}
+		if why := strings.TrimSpace(got.Reason); why != "" {
+			if !strings.HasSuffix(why, ".") {
+				why += "."
+			}
+			detail += " " + why
+		}
+		s.notice(sessionID, "The page did not confirm the model switch", detail, "warning")
+	}
 }
 
 func (s *Server) attachTab(ctx context.Context, tabID int, driver turn.Driver) (turn.Tab, bool) {
@@ -623,16 +638,15 @@ func (s *Server) resumeSession(rid json.RawMessage, params map[string]any) {
 	s.mu.Lock()
 	adopted := s.sessions[sessionID] == nil
 	s.mu.Unlock()
+	entry := entryOf(s.loadState(), sessionID)
+	site := s.SessionSite(sessionID, entry)
 	model := ""
-	site := ""
 	if adopted {
 		// Insight 92a7210a: a fresh process must restore the preselected
 		// model and site the session carried in state.json, not silently
 		// reset to the site default. Read the persisted entry and resolve
 		// both from it; sessionValue falls back to the site default when
 		// the entry has no model or the slug is no longer offered.
-		entry := entryOf(s.loadState(), sessionID)
-		site = s.SessionSite(sessionID, entry)
 		model = s.sessionValue(entry, site)
 	}
 	s.mu.Lock()
@@ -645,9 +659,20 @@ func (s *Server) resumeSession(rid json.RawMessage, params map[string]any) {
 		sess.Model = model
 		s.sessions[sessionID] = sess
 	}
+	sess := s.sessions[sessionID]
+	truth := ""
+	if sess != nil {
+		truth = sess.ModelTruth
+	}
 	s.mu.Unlock()
 	s.logf("session/resume %s (%s)", sessionID, map[bool]string{true: "adopted", false: "known"}[adopted])
-	s.result(rid, map[string]any{})
+	current := s.currentModel(sess, site)
+	opts := s.ConfigOptions(s.sessionMode(sessionID), current, truth, s.effortValue(sessionID, entry), site)
+	s.result(rid, map[string]any{"configOptions": opts})
+	s.update(sessionID, map[string]any{
+		"sessionUpdate":     "available_commands_update",
+		"availableCommands": s.commands().Available(),
+	})
 }
 
 func (s *Server) closeSession(rid json.RawMessage, params map[string]any) {

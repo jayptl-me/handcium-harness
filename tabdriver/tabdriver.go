@@ -302,6 +302,28 @@ func validateCommand(cmd map[string]any) error {
 	return nil
 }
 
+// withTargetHints copies cmd and attaches the optional targetWorker and
+// targetProfile routing hints from the environment. The hints stay inside the
+// scoped command map; when both are unset the command is returned unchanged.
+func withTargetHints(cmd map[string]any) map[string]any {
+	worker := strings.TrimSpace(os.Getenv("HANDCIUM_TARGET_WORKER"))
+	profile := strings.TrimSpace(os.Getenv("HANDCIUM_TARGET_PROFILE"))
+	if worker == "" && profile == "" {
+		return cmd
+	}
+	out := make(map[string]any, len(cmd)+2)
+	for k, v := range cmd {
+		out[k] = v
+	}
+	if worker != "" {
+		out["targetWorker"] = worker
+	}
+	if profile != "" {
+		out["targetProfile"] = profile
+	}
+	return out
+}
+
 // Post never replays a scoped command, including a capability failure. A
 // worker can change between calls, so a separate status check proves nothing.
 func Post(cmd map[string]any, timeout time.Duration) (map[string]any, error) {
@@ -311,7 +333,7 @@ func Post(cmd map[string]any, timeout time.Duration) (map[string]any, error) {
 			return nil, err
 		}
 		path = lease.ScopedPath
-		cmd = lease.ScopedCommand(cmd)
+		cmd = lease.ScopedCommand(withTargetHints(cmd))
 	}
 	body, err := json.Marshal(map[string]any{"cmd": cmd, "timeout": timeout.Seconds()})
 	if err != nil {

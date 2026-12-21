@@ -10,16 +10,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jayptl-me/handcium-harness/agent"
 	"github.com/jayptl-me/handcium-harness/core"
+	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
+	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/loop"
 	"github.com/jayptl-me/handcium-harness/mcpclient"
 	"github.com/jayptl-me/handcium-harness/models"
 	"github.com/jayptl-me/handcium-harness/tabdriver"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 )
 
 func init() {
@@ -276,25 +278,73 @@ func (w *poolWrap) Broken() map[string]string { return w.p.Broken }
 func (w *poolWrap) Close()                    { w.p.Close() }
 
 // ensureBridge starts `handcium bridge serve` detached when nothing answers
-// /health, mirroring agent.py spawning tools/bridge.py.
+// /health, mirroring agent.py spawning tools/bridge.py. The harness binary
+// has no bridge subcommand, so it runs HANDCIUM_BIN when set, else looks for
+// `handcium` on PATH, and otherwise explains the two ways to provide one.
 func ensureBridge() {
 	switch tabdriver.HealthState(tabdriver.Health()) {
 	case "awake", "asleep":
 		return
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return
+	bin := strings.TrimSpace(os.Getenv("HANDCIUM_BIN"))
+	if bin == "" {
+		found, err := exec.LookPath("handcium")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "browser bridge is not answering; start `handcium bridge serve` or set HANDCIUM_BIN to the handcium binary")
+			return
+		}
+		bin = found
 	}
-	cmd := exec.Command(exe, "bridge", "serve")
+	cmd := exec.Command(bin, "bridge", "serve")
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	cmd.Stdin = nil
 	sysutil.DetachProcess(cmd)
 	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "could not start browser bridge with %q: %v; start `handcium bridge serve` or set HANDCIUM_BIN\n", bin, err)
 		return
 	}
 	go func() { _ = cmd.Wait() }()
+}
+
+// driverMode selects the browser driver: "bridge" (default, the extension
+// talking to a live tab) or "rod" (a standalone browserdriver.Rod browser).
+func driverMode() string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("HANDCIUM_DRIVER")), "rod") {
+		return "rod"
+	}
+	return "bridge"
+}
+
+// rodProfileDir is the standalone rod browser's profile directory:
+// HANDCIUM_PROFILE_DIR when set, else ~/.local/state/handcium-harness/profile.
+func rodProfileDir() string {
+	if v := strings.TrimSpace(os.Getenv("HANDCIUM_PROFILE_DIR")); v != "" {
+		if v == "~" || strings.HasPrefix(v, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if v == "~" {
+					return home
+				}
+				return filepath.Join(home, v[2:])
+			}
+		}
+		return filepath.Clean(v)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "state", "handcium-harness", "profile")
+	}
+	return filepath.Join(".handcium-harness", "profile")
+}
+
+// rodHeaded reports whether the standalone rod browser shows a window
+// (default true so logins are visible; HANDCIUM_HEADLESS=1 hides it).
+func rodHeaded() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("HANDCIUM_HEADLESS"))) {
+	case "1", "true", "yes":
+		return false
+	default:
+		return true
+	}
 }
 
 // statePathOf mirrors agent.py: state.json beside the code, overridable.
@@ -313,7 +363,20 @@ func statePathOf() string {
 func runAgent(ctx context.Context) error {
 	srv := agent.NewServer(os.Stdout)
 	srv.StatePath = statePathOf()
-	srv.DriverForOwner = func(owner string) turn.Driver { return driverWrap{owner: owner} }
+	var rodBrowser *browserdriver.Rod
+	if driverMode() == "rod" {
+		rodBrowser = browserdriver.NewRod(rodProfileDir())
+		if err := rodBrowser.Start(ctx, rodHeaded()); err != nil {
+			return fmt.Errorf("HANDCIUM_DRIVER=rod: %w", err)
+		}
+		defer func() { _ = rodBrowser.Stop() }()
+	}
+	srv.DriverForOwner = func(owner string) turn.Driver {
+		if rodBrowser != nil {
+			return rodBrowser.Driver()
+		}
+		return driverWrap{owner: owner}
+	}
 	srv.Catalog = func(site string) []agent.Model {
 		entries := models.Catalog(site)
 		out := make([]agent.Model, len(entries))
@@ -363,6 +426,8 @@ func runAgent(ctx context.Context) error {
 		pool := mcpclient.NewPool(list, nil).Start()
 		return &poolWrap{pool}
 	}
-	srv.EnsureBridge = ensureBridge
+	if rodBrowser == nil {
+		srv.EnsureBridge = ensureBridge
+	}
 	return srv.Serve(ctx, os.Stdin)
 }

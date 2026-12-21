@@ -348,7 +348,18 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 
 	messageID := sysutil.RandID("msg_", 6)
 	sentText := ""
+	settling := false
 	stream := func(answerSoFar string) {
+		if !settling {
+			settling = true
+			// The first sign of life from the page: say plainly that the
+			// turn is still settling instead of leaving the wait silent.
+			if strings.HasPrefix(answerSoFar, "still waiting:") {
+				s.notice(sessionID, "Waiting for the reply to settle", answerSoFar, "info")
+			} else {
+				s.notice(sessionID, "Waiting for the reply to settle", "The page is answering; waiting for the reply to finish.", "info")
+			}
+		}
 		delta := ""
 		if strings.HasPrefix(answerSoFar, sentText) {
 			delta = answerSoFar[len(sentText):]
@@ -460,6 +471,7 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 // loop turn. finishedEarly means the turn already ended with finish()
 // (compaction, like Python's early return).
 func (s *Server) runTurn(ctx context.Context, sess *Session, sessionID, userText string, compaction bool, messageID string, stream func(string), finish func(string)) (loop.Result, *turn.Conversation, bool, error) {
+	s.notice(sessionID, "Opening the chat tab", "Checking the browser and claiming the tab for this turn.", "info")
 	if s.EnsureBridge != nil {
 		s.EnsureBridge()
 	}
@@ -478,6 +490,7 @@ func (s *Server) runTurn(ctx context.Context, sess *Session, sessionID, userText
 	s.announceChat(sessionID, conv)
 
 	if compaction {
+		s.notice(sessionID, "Compacting the chat", "Asking the page for a short handover brief before opening a fresh chat.", "info")
 		ok, brief, why := s.compact(ctx, sessionID, conv)
 		if ok {
 			s.say(sessionID, fmt.Sprintf("_(compacted into a new chat: %d characters of handover, and the old tab is closed)_", len([]rune(brief))), messageID)
@@ -589,6 +602,7 @@ func (s *Server) runTurn(ctx context.Context, sess *Session, sessionID, userText
 		}
 	}
 
+	s.notice(sessionID, "Sending the prompt", "Typing the message into the chat and waiting for the reply to settle.", "info")
 	loopRun := loop.Run
 	if s.LoopRun != nil {
 		loopRun = s.LoopRun
