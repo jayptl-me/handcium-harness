@@ -1,0 +1,103 @@
+// HANDCIUM HARNESS: standalone CLI for AI web-chat agents, computer-access
+// MCP tools (hands), and adaptive model discovery.
+//
+//	handcium-harness agent    ACP agent over stdio
+//	handcium-harness hands    MCP tools server (files, shell, git)
+//	handcium-harness models   inspect/refresh discovered site models
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/jayptl-me/handcium-harness/hands"
+	"github.com/jayptl-me/handcium-harness/internal/lease"
+)
+
+var subcommands = map[string]bool{
+	"agent":  true,
+	"hands":  true,
+	"models": true,
+}
+
+func main() {
+	os.Exit(run(os.Args))
+}
+
+const usageFmt = "usage: %s [agent|hands|models]\n"
+
+func run(argv []string) int {
+	if len(argv) == 0 {
+		fmt.Fprintf(os.Stderr, usageFmt, "handcium-harness")
+		return 2
+	}
+	prog := strings.TrimSuffix(filepath.Base(argv[0]), ".exe")
+	args := argv[1:]
+	cmd := ""
+	if len(args) > 0 && subcommands[args[0]] {
+		cmd = args[0]
+		args = args[1:]
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	defer lease.RunExit()
+	switch cmd {
+	case "agent":
+		if err := runAgent(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	case "hands":
+		return runHands(ctx, args)
+	case "models":
+		return runModels(args)
+	default:
+		fmt.Fprintf(os.Stderr, usageFmt, prog)
+		return 2
+	}
+}
+
+var serveHands = hands.Serve
+
+func runHands(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "allow" {
+		return hands.AllowMain(ctx, args[1:])
+	}
+	fs := flag.NewFlagSet("hands", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var sessionID, cwd string
+	fs.StringVar(&sessionID, "session", "", "session ID to bind this hands server to")
+	fs.StringVar(&cwd, "cwd", "", "project directory to bind this hands server to")
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\nusage: handcium-harness hands --session <id> --cwd <dir>\n", err)
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "handcium-harness hands: unexpected arguments: %s\nusage: handcium-harness hands --session <id> --cwd <dir>\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		sessionID = os.Getenv("HANDCIUM_SESSION_ID")
+	}
+	if strings.TrimSpace(cwd) == "" {
+		cwd = os.Getenv("HANDCIUM_CWD")
+	}
+	cfg, err := hands.ResolveServerConfig(sessionID, cwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\n", err)
+		return 2
+	}
+	if err := serveHands(ctx, cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}

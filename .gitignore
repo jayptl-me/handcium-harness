@@ -1,0 +1,36 @@
+# Binaries & runtime state
+bin/
+dist/
+*.exe
+*.out
+*.bak
+*.bak-*
+*.log
+*.exit
+state.json
+state.json.bak
+models-cache.json
+handcium-tabs.json
+
+# Secrets & local configs
+.env
+.env.*
+!.env.example
+.bridge-token
+*.token
+.stitch.json
+
+# Browser profiles & captures
+profiles/
+design/
+captures/
+
+# Internal notes (kept outside public repo)
+pm/
+research/
+plan/
+RECEIPT.md
+PLAN.md
+
+# OS
+.DS_Store
