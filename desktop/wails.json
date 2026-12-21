@@ -1,0 +1,11 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "handcium",
+  "outputfilename": "Handcium",
+  "frontend:dir": "../setup",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "author": {
+    "name": "Jay Patel"
+  }
+}

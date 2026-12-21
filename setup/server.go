@@ -26,23 +26,16 @@ var logoPNG []byte
 
 const cookieName = "handcium_setup_nonce"
 
-// ServeWizard opens an animated, CSRF-protected loopback setup wizard in the
-// user's default browser. Zero external dependencies, zero npm/Electron.
-func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser bool) error {
-	nonceBuf := make([]byte, 24)
-	if _, err := rand.Read(nonceBuf); err != nil {
-		return err
-	}
-	nonce := hex.EncodeToString(nonceBuf)
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	defer ln.Close()
-	wizURL := "http://" + ln.Addr().String() + "/?nonce=" + nonce
-
+// NewWizardHandler builds the animated setup wizard HTTP handler. When
+// requireNonce is true (loopback browser mode), requests must carry a matching
+// ?nonce= query param or HttpOnly cookie; embedded native webview apps can pass
+// false since no TCP listener is exposed.
+func NewWizardHandler(ctx context.Context, r Runner, preferredPort int, nonce string, requireNonce bool) http.Handler {
+	_ = ctx
 	hasCookie := func(req *http.Request) bool {
+		if !requireNonce {
+			return true
+		}
 		c, err := req.Cookie(cookieName)
 		if err != nil {
 			return false
@@ -51,6 +44,9 @@ func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser b
 	}
 
 	isLoopbackHost := func(host string) bool {
+		if !requireNonce {
+			return true
+		}
 		h, _, err := net.SplitHostPort(host)
 		if err != nil {
 			h = host
@@ -65,20 +61,22 @@ func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser b
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		if qn := req.URL.Query().Get("nonce"); qn != "" {
-			if subtle.ConstantTimeCompare([]byte(qn), []byte(nonce)) != 1 {
-				http.Error(w, "invalid nonce", http.StatusForbidden)
+		if requireNonce {
+			if qn := req.URL.Query().Get("nonce"); qn != "" {
+				if subtle.ConstantTimeCompare([]byte(qn), []byte(nonce)) != 1 {
+					http.Error(w, "invalid nonce", http.StatusForbidden)
+					return
+				}
+				http.SetCookie(w, &http.Cookie{
+					Name:     cookieName,
+					Value:    nonce,
+					Path:     "/",
+					HttpOnly: true,
+					SameSite: http.SameSiteStrictMode,
+				})
+				http.Redirect(w, req, "/", http.StatusFound)
 				return
 			}
-			http.SetCookie(w, &http.Cookie{
-				Name:     cookieName,
-				Value:    nonce,
-				Path:     "/",
-				HttpOnly: true,
-				SameSite: http.SameSiteStrictMode,
-			})
-			http.Redirect(w, req, "/", http.StatusFound)
-			return
 		}
 		if !hasCookie(req) {
 			http.Error(w, "open the full setup URL printed in your terminal", http.StatusForbidden)
@@ -214,9 +212,27 @@ func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser b
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "token": strings.TrimSpace(string(b))})
 	}))
+	return mux
+}
+
+// ServeWizard opens an animated, CSRF-protected loopback setup wizard in a
+// lightweight chromeless app window. Zero external dependencies, zero npm/Electron.
+func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser bool) error {
+	nonceBuf := make([]byte, 24)
+	if _, err := rand.Read(nonceBuf); err != nil {
+		return err
+	}
+	nonce := hex.EncodeToString(nonceBuf)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	wizURL := "http://" + ln.Addr().String() + "/?nonce=" + nonce
 
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           NewWizardHandler(ctx, r, preferredPort, nonce, true),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

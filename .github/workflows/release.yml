@@ -1,0 +1,131 @@
+name: Release
+
+# Frugal by design: only runs on version tags (v*) or manual trigger — never on pushes/PRs.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cli:
+    name: Build CLI (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: linux
+            goarch: amd64
+          - goos: windows
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build pure-Go CLI binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          ext=""
+          if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
+          go build -trimpath -ldflags="-s -w" -o "dist/handcium-harness-${GOOS}-${GOARCH}${ext}" ./cmd/handcium-harness
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  desktop:
+    name: Build Desktop App (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            os: macos-latest
+            platform: darwin/arm64
+          - label: linux-amd64
+            os: ubuntu-latest
+            platform: linux/amd64
+          - label: windows-amd64
+            os: windows-latest
+            platform: windows/amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: desktop/go.sum
+      - name: Install Linux WebKitGTK headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.1
+      - name: Build native desktop app
+        working-directory: desktop
+        run: |
+          go mod tidy
+          wails build -clean -platform "${{ matrix.platform }}"
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        working-directory: desktop/build/bin
+        run: zip -r Handcium-macos-arm64.zip Handcium.app
+      - name: Package Linux binary
+        if: runner.os == 'Linux'
+        working-directory: desktop/build/bin
+        run: cp Handcium Handcium-linux-amd64
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        working-directory: desktop/build/bin
+        shell: bash
+        run: cp Handcium.exe Handcium-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: |
+            desktop/build/bin/Handcium-macos-arm64.zip
+            desktop/build/bin/Handcium-linux-amd64
+            desktop/build/bin/Handcium-windows-amd64.exe
+
+  publish:
+    name: Publish GitHub Release
+    needs: [cli, desktop]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: release
+        run: sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release/*
