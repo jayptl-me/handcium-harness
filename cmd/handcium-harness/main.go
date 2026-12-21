@@ -65,7 +65,10 @@ func run(argv []string) int {
 	}
 }
 
-var serveHands = hands.Serve
+var (
+	serveHands     = hands.Serve
+	serveHandsHTTP = hands.ServeHTTP
+)
 
 func runHands(ctx context.Context, args []string) int {
 	if len(args) > 0 && args[0] == "allow" {
@@ -73,15 +76,18 @@ func runHands(ctx context.Context, args []string) int {
 	}
 	fs := flag.NewFlagSet("hands", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var sessionID, cwd string
+	var sessionID, cwd, httpAddr, tokenFile, publicURL string
 	fs.StringVar(&sessionID, "session", "", "session ID to bind this hands server to")
 	fs.StringVar(&cwd, "cwd", "", "project directory to bind this hands server to")
+	fs.StringVar(&httpAddr, "http", "", "optional loopback listen address for Streamable HTTP MCP (e.g. 127.0.0.1:9888)")
+	fs.StringVar(&tokenFile, "token-file", "", "file containing the Bearer token / OAuth passphrase for --http")
+	fs.StringVar(&publicURL, "public-url", "", "optional public HTTPS origin (e.g. Tailscale Funnel URL) for OAuth metadata")
 	if err := fs.Parse(args); err != nil {
-		fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\nusage: handcium-harness hands --session <id> --cwd <dir>\n", err)
+		fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\nusage: handcium-harness hands --session <id> --cwd <dir> [--http 127.0.0.1:9888 --token-file <path> --public-url <url>]\n", err)
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "handcium-harness hands: unexpected arguments: %s\nusage: handcium-harness hands --session <id> --cwd <dir>\n", strings.Join(fs.Args(), " "))
+		fmt.Fprintf(os.Stderr, "handcium-harness hands: unexpected arguments: %s\nusage: handcium-harness hands --session <id> --cwd <dir> [--http 127.0.0.1:9888 --token-file <path> --public-url <url>]\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
 	if strings.TrimSpace(sessionID) == "" {
@@ -94,6 +100,26 @@ func runHands(ctx context.Context, args []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\n", err)
 		return 2
+	}
+	if strings.TrimSpace(httpAddr) != "" {
+		token := os.Getenv("HANDCIUM_HTTP_TOKEN")
+		if strings.TrimSpace(tokenFile) != "" {
+			var terr error
+			token, terr = hands.ReadTokenFile(tokenFile)
+			if terr != nil {
+				fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\n", terr)
+				return 2
+			}
+		}
+		if err := serveHandsHTTP(ctx, cfg, hands.HTTPConfig{
+			Addr:      httpAddr,
+			Token:     token,
+			PublicURL: publicURL,
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	}
 	if err := serveHands(ctx, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, err)

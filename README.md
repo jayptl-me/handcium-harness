@@ -25,6 +25,25 @@ handcium-harness hands allow --session <id> --cwd <dir> --minutes 15 --write --r
 handcium-harness models refresh
 ```
 
+### Remote HTTPS MCP for Claude.ai & Mistral Le Chat ($0 via Tailscale Funnel)
+
+```bash
+# 1. Create a strong token file (read, never print)
+openssl rand -hex 32 > ~/.config/handcium-http-token && chmod 600 ~/.config/handcium-http-token
+
+# 2. Run hands over Streamable HTTP (Bearer auth + built-in OAuth 2.1 PKCE)
+handcium-harness hands --session hands-http --cwd /path/to/project \
+  --http 127.0.0.1:9888 --token-file ~/.config/handcium-http-token \
+  --public-url https://<your-mac>.<tailnet>.ts.net
+
+# 3. Expose with Tailscale Funnel (free Personal tier, permanent HTTPS URL)
+tailscale funnel --bg 9888
+```
+
+- **Claude.ai (Free plan allows 1 custom connector):** Customize → Connectors → Add custom connector → `https://<your-mac>.<tailnet>.ts.net/mcp` (triggers OAuth PKCE; enter your token file contents on the consent form).
+- **Mistral Le Chat:** Connectors → `+ Add Connector` → Custom MCP Connector → same `/mcp` URL with `Authorization: Bearer <token>`.
+- Same 15-min fail-closed `hands allow` gate applies to writes, shell commands, and `box`.
+
 ## Development
 
 ```bash
