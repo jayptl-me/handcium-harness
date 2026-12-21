@@ -6,7 +6,7 @@
 // assert it contains the picked letter and the note text. Prints one
 // PASS line per page with the exact first lines of #out.
 //
-// Run it on the VM (devin-9824180d), never on the Mac, e.g.:
+// Run it on a Linux build host with headless Chromium, e.g.:
 //
 //	go build -o screenprobe ./cmd/screenprobe && ./screenprobe -dir design
 package main

@@ -135,13 +135,14 @@ func crossAssertEqual(t *testing.T, leg, token string, firstCookie, firstLS, sec
 
 // Leg 1: rod creates the profile state, chromedp reopens the same dir.
 func TestCrossDriverRodToChromedp(t *testing.T) {
+	chromeExe := findChromedpExecutableForTest(t)
 	token := "rod-to-chromedp"
 	stampURL, checkURL := startCrossFixture(t, token)
 	profile := t.TempDir()
 
 	firstCookie, firstLS := crossStampAndStop(t, browserdriver.NewRod(profile), stampURL, token)
 	second := browserdriver.NewChromedp(profile,
-		browserdriver.WithChromedpExecutable(findChromedpExecutableForTest(t)),
+		browserdriver.WithChromedpExecutable(chromeExe),
 		browserdriver.WithChromedpNoSandbox(true),
 	)
 	secondCookie, secondLS := crossCheckAndStop(t, second, checkURL)

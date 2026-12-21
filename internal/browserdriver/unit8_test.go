@@ -185,6 +185,19 @@ func unit8ScanSingletons(profile string) string {
 // verdict (cookie/ls survived or not) for the receipt — it does not assert
 // data equality Chromium cannot guarantee after SIGKILL.
 func TestUnit8SIGKILLReopen(t *testing.T) {
+	if _, err := exec.LookPath("chromium"); err != nil {
+		if _, err2 := exec.LookPath("google-chrome"); err2 != nil {
+			if os.Getenv("HANDCIUM_TEST_CHROME") == "" {
+				if cdir, cerr := os.UserCacheDir(); cerr == nil {
+					if matches, _ := filepath.Glob(filepath.Join(cdir, "rod", "browser", "chromium-*")); len(matches) == 0 {
+						t.Skip("no Chromium binary installed for SIGKILL reopen test")
+					}
+				} else {
+					t.Skip("no Chromium binary installed for SIGKILL reopen test")
+				}
+			}
+		}
+	}
 	token := "unit8-sigkill"
 	stampURL, checkURL := unit8Fixture(t, token)
 	ctx := context.Background()
