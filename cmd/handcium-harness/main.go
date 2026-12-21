@@ -4,6 +4,7 @@
 //	handcium-harness agent    ACP agent over stdio
 //	handcium-harness hands    MCP tools server (files, shell, git)
 //	handcium-harness models   inspect/refresh discovered site models
+//	handcium-harness setup    guided setup wizard (browser UI or --cli)
 package main
 
 import (
@@ -25,13 +26,14 @@ var subcommands = map[string]bool{
 	"agent":  true,
 	"hands":  true,
 	"models": true,
+	"setup":  true,
 }
 
 func main() {
 	os.Exit(run(os.Args))
 }
 
-const usageFmt = "usage: %s [agent|hands|models]\n"
+const usageFmt = "usage: %s [agent|hands|models|setup]\n"
 
 func run(argv []string) int {
 	if len(argv) == 0 {
@@ -59,6 +61,8 @@ func run(argv []string) int {
 		return runHands(ctx, args)
 	case "models":
 		return runModels(args)
+	case "setup":
+		return runSetup(ctx, args)
 	default:
 		fmt.Fprintf(os.Stderr, usageFmt, prog)
 		return 2

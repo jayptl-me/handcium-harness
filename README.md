@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" width="112" alt="Handcium logo">
+</p>
+
 # Handcium Harness
 
 Independent AI web-chat agent, computer-access MCP tools server (`hands`), and
@@ -5,6 +9,13 @@ adaptive browser-driver GUI for **ChatGPT, Claude, Gemini, and Mistral**.
 
 `handcium-harness` is intentionally separate from [handcium](https://github.com/jayptl-me/handcium)
 (the Chromium browser extension + bridge MCP server). Either project works on its own.
+
+## Quick start (guided setup wizard)
+
+```bash
+handcium-harness setup        # opens an animated local setup wizard in your browser
+handcium-harness setup --cli  # headless terminal wizard for SSH / servers
+```
 
 ## What is inside
 

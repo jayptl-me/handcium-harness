@@ -1,4 +1,4 @@
-// handcm-smoke is a one-shot, synthetic-only check of the Harness driver.
+// handcium-smoke is a one-shot, synthetic-only check of the Harness driver.
 // It is not an MCP tool, server deployment, or real-account check.
 package main
 
@@ -66,9 +66,9 @@ func (t *fixtureOpenTrace) ActivateTab(ctx context.Context, tab int) error {
 }
 
 func fixtureStage(err error, fallback string) string {
-	var tagged interface{ HandCMSmokeStage() string }
+	var tagged interface{ HandciumSmokeStage() string }
 	if errors.As(err, &tagged) {
-		switch s := tagged.HandCMSmokeStage(); s {
+		switch s := tagged.HandciumSmokeStage(); s {
 		case "ensure_attach", "ensure_window_or_blank", "claim_before_navigation",
 			"claim_navigation", "claim_after_navigation":
 			return s
@@ -134,7 +134,7 @@ func run() (out receipt) {
 	if !systemBrowser() {
 		return receipt{Status: "browser_unavailable"}
 	}
-	tmp, err := os.MkdirTemp("/tmp", "handcm-smoke-")
+	tmp, err := os.MkdirTemp("/tmp", "handcium-smoke-")
 	if err != nil {
 		return receipt{Status: "setup_failed"}
 	}
@@ -162,7 +162,7 @@ func run() (out receipt) {
 		return receipt{Status: "setup_failed"}
 	}
 	id := hex.EncodeToString(bits[:])
-	prompt, answer := "HANDCM_SMOKE_V1 "+id, "HANDCM_SMOKE_OK "+id
+	prompt, answer := "HANDCIUM_SMOKE_V1 "+id, "HANDCIUM_SMOKE_OK "+id
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return receipt{Status: "setup_failed"}
@@ -237,7 +237,7 @@ func run() (out receipt) {
 		return receipt{Status: "ownership_not_verified", Stage: "negative_wrong_window"}
 	}
 	trace := &fixtureOpenTrace{Driver: driver, stage: "open_entry"}
-	c, err := turn.Open(ctx, trace, fixtureSite(origin), "handcm-smoke-"+id, false)
+	c, err := turn.Open(ctx, trace, fixtureSite(origin), "handcium-smoke-"+id, false)
 	if err != nil {
 		return receipt{Status: "fixture_open_failed", Stage: fixtureStage(err, trace.stage)}
 	}
@@ -263,11 +263,11 @@ func run() (out receipt) {
 func fixtureSite(origin string) *sites.Site {
 	sampleS, settleS, hardS := 0.15, 0.1, 2.0
 	return &sites.Site{
-		ID:       "handcm-synthetic",
+		ID:       "handcium-synthetic",
 		Home:     origin + "/",
 		Composer: "document.querySelector('#composer')",
 		Sample: `JSON.stringify((() => {
-  const c = __COMPOSER__, state = window.__handcm || {};
+  const c = __COMPOSER__, state = window.__handcium || {};
   return {url:location.href,title:document.title,composer:!!c,
     draft:c ? c.innerText : "",stop:!!state.pending,send:!state.sent,
     streaming:!!state.pending,assistants:state.answer ? 1 : 0,
@@ -282,8 +282,8 @@ func fixtureSite(origin string) *sites.Site {
 })()`,
 		Send: `(() => {
   const c = __COMPOSER__;
-  if (!c || window.__handcm) return JSON.stringify({ok:false});
-  const s = window.__handcm = {sent:true,pending:true};
+  if (!c || window.__handcium) return JSON.stringify({ok:false});
+  const s = window.__handcium = {sent:true,pending:true};
   const submitted = c.innerText;
   c.innerText = "";
   fetch("/turn", {method:"POST", body:submitted, credentials:"omit", redirect:"error"})
@@ -294,7 +294,7 @@ func fixtureSite(origin string) *sites.Site {
   return JSON.stringify({ok:true});
 })()`,
 		Record: `JSON.stringify((() => {
-  const s = window.__handcm;
+  const s = window.__handcium;
   if (!s || !s.answer) return {ok:false};
   return {ok:true,status:"done",text:s.answer.text,messageId:s.answer.messageId};
 })())`,

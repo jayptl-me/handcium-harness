@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Handcium Setup</title>
+<style>
+  :root {
+    --bg: #f7f4ee;
+    --card: rgba(255, 253, 249, 0.92);
+    --ink: #1e1c18;
+    --muted: #6e695f;
+    --line: rgba(30, 28, 24, 0.1);
+    --accent: #2f5e4e;
+    --accent-soft: rgba(47, 94, 78, 0.1);
+    --ok: #257942;
+    --warn: #a06614;
+    --err: #a13737;
+    --shadow: 0 18px 50px rgba(30, 28, 24, 0.08), 0 1px 0 rgba(255,255,255,0.8) inset;
+    --spring: cubic-bezier(0.34, 1.22, 0.5, 1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141517;
+      --card: rgba(28, 30, 34, 0.92);
+      --ink: #f1eee8;
+      --muted: #9e9b93;
+      --line: rgba(241, 238, 232, 0.12);
+      --accent: #7ec4a8;
+      --accent-soft: rgba(126, 196, 168, 0.14);
+      --ok: #6cd190;
+      --warn: #eab563;
+      --err: #ef8383;
+      --shadow: 0 24px 64px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255,255,255,0.06) inset;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 28px 16px;
+    background: radial-gradient(circle at 20% 10%, rgba(126,196,168,0.12), transparent 45%),
+                radial-gradient(circle at 80% 90%, rgba(226,188,132,0.14), transparent 45%), var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell {
+    width: 100%; max-width: 520px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 26px; padding: 34px 32px 28px; box-shadow: var(--shadow);
+    backdrop-filter: blur(18px);
+  }
+  .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 16px; letter-spacing: -0.01em; }
+  .brand img { width: 38px; height: 38px; border-radius: 10px; box-shadow: 0 4px 14px rgba(30,28,24,0.12); object-fit: cover; }
+  .dots { display: flex; gap: 6px; align-items: center; }
+  .dot { height: 6px; width: 6px; border-radius: 99px; background: var(--line); transition: width 350ms var(--spring), background 250ms ease; }
+  .dot.active { width: 22px; background: var(--accent); }
+  .dot.done { background: var(--ok); }
+  .step { display: none; opacity: 0; transform: translateY(10px) scale(0.99); }
+  .step.active { display: block; animation: settle 350ms var(--spring) forwards; }
+  @keyframes settle { to { opacity: 1; transform: translateY(0) scale(1); } }
+  @media (prefers-reduced-motion: reduce) {
+    .step.active { animation: none; opacity: 1; transform: none; }
+    .dot, .btn, .choice { transition: none !important; }
+  }
+  h1 { font-size: 24px; line-height: 1.22; letter-spacing: -0.025em; margin: 0 0 8px; }
+  p.sub { margin: 0 0 22px; color: var(--muted); font-size: 14.5px; }
+  .grid { display: grid; gap: 10px; margin-bottom: 22px; }
+  .choice {
+    border: 1px solid var(--line); border-radius: 15px; padding: 14px 16px;
+    display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+    background: transparent; color: inherit; width: 100%; text-align: left;
+    transition: transform 280ms var(--spring), border-color 200ms ease, background 200ms ease;
+  }
+  .choice:hover { transform: translateY(-1px); border-color: var(--accent); }
+  .choice.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .choice strong { display: block; font-size: 14.5px; font-weight: 600; }
+  .choice span { display: block; font-size: 12.5px; color: var(--muted); }
+  .pill { font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  .pill.ok { color: var(--ok); background: rgba(37,121,66,0.12); }
+  .pill.warn { color: var(--warn); background: rgba(160,102,20,0.12); }
+  .pill.err { color: var(--err); background: rgba(161,55,55,0.12); }
+  label { display: block; font-size: 12.5px; font-weight: 600; margin: 14px 0 6px; color: var(--muted); }
+  input[type=text] {
+    width: 100%; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(127,127,127,0.06); color: var(--ink); font: inherit; outline: none;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .row:last-child { border-bottom: 0; }
+  .actions { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; gap: 10px; }
+  .btn {
+    border: 0; border-radius: 12px; padding: 11px 20px; font: 600 14px inherit; cursor: pointer;
+    transition: transform 280ms var(--spring), opacity 180ms ease;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--accent); color: var(--bg); }
+  .btn.ghost { background: transparent; color: var(--muted); padding: 11px 10px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .copycard {
+    border: 1px solid var(--line); border-radius: 15px; padding: 14px 16px; margin-bottom: 10px;
+    background: rgba(127,127,127,0.04);
+  }
+  .copyline { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .copyline code { flex: 1; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .small { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .notice { border-radius: 12px; padding: 11px 13px; background: rgba(161,55,55,0.09); color: var(--err); font-size: 13px; margin-top: 12px; display: none; }
+  a.link { color: var(--accent); text-decoration: none; font-weight: 600; font-size: 13px; }
+</style>
+</head>
+<body>
+<main class="shell">
+  <div class="top">
+    <div class="brand"><img src="/logo.png" alt="Handcium"><span>Handcium</span></div>
+    <div class="dots" id="dots" aria-label="Setup progress">
+      <div class="dot active"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div>
+    </div>
+  </div>
+
+  <section class="step active" id="s0">
+    <h1>Connect your computer to your web chats</h1>
+    <p class="sub">Pick where you want Handcium available. Everything stays on your machine with zero monthly fees.</p>
+    <div class="grid">
+      <button class="choice sel" data-site="claude" onclick="toggleSite(this)"><div><strong>Claude.ai</strong><span>Free or Pro · OAuth 2.1 auto-setup</span></div><span class="pill">Selected</span></button>
+      <button class="choice sel" data-site="mistral" onclick="toggleSite(this)"><div><strong>Mistral Le Chat</strong><span>Auto-detects OAuth 2.1 in 3 seconds</span></div><span class="pill">Selected</span></button>
+      <button class="choice" data-site="chatgpt" onclick="toggleSite(this)"><div><strong>ChatGPT</strong><span>OpenAI tunnel or custom MCP</span></div><span class="pill">Optional</span></button>
+    </div>
+    <div class="actions"><span></span><button class="btn primary" onclick="go(1); runProbe()">Continue</button></div>
+  </section>
+
+  <section class="step" id="s1">
+    <h1>Checking your setup</h1>
+    <p class="sub">Confirming your local folder, free port, and HTTPS tunnel.</p>
+    <div id="probeList"></div>
+    <label for="cwd">Project folder to share</label>
+    <input id="cwd" type="text" placeholder="/path/to/your/project">
+    <label for="boxes">Compute boxes (optional, comma-separated)</label>
+    <input id="boxes" type="text" placeholder="e.g. mini-arm,compute-mini">
+    <div class="actions">
+      <button class="btn ghost" onclick="go(0)">Back</button>
+      <button class="btn primary" onclick="go(2)">Next</button>
+    </div>
+  </section>
+
+  <section class="step" id="s2">
+    <h1>Choose your free HTTPS tunnel</h1>
+    <p class="sub">Web chats run in the cloud, so they need a secure HTTPS door to your computer.</p>
+    <div class="grid">
+      <button class="choice sel" id="m-tailscale" onclick="pickMode('tailscale')">
+        <div><strong>Tailscale Funnel</strong><span>$0 forever · permanent URL · no domain needed</span></div>
+        <span class="pill ok">Recommended</span>
+      </button>
+      <button class="choice" id="m-local" onclick="pickMode('local')">
+        <div><strong>Local only (no tunnel)</strong><span>For agents running right on this laptop</span></div>
+        <span class="pill">Offline</span>
+      </button>
+    </div>
+    <div class="notice" id="tsWarn"></div>
+    <div class="actions">
+      <button class="btn ghost" onclick="go(1)">Back</button>
+      <button class="btn primary" id="applyBtn" onclick="applySetup()">Set up automatically</button>
+    </div>
+  </section>
+
+  <section class="step" id="s3">
+    <h1>Setting everything up</h1>
+    <p class="sub">Creating your private key, background service, and live verification.</p>
+    <div id="verifyList"></div>
+    <div class="notice" id="applyErr"></div>
+    <div class="actions">
+      <button class="btn ghost" onclick="go(2)">Back</button>
+      <button class="btn primary" id="doneBtn" disabled onclick="go(4)">Finish</button>
+    </div>
+  </section>
+
+  <section class="step" id="s4">
+    <h1>You're all set</h1>
+    <p class="sub">Paste this URL into your web chat connectors. Your token stays private and masked.</p>
+    <div class="copycard">
+      <strong>Your MCP Server URL</strong>
+      <div class="copyline"><code id="mcpUrl"></code><button class="btn primary" onclick="copyText('mcpUrl', this)">Copy</button></div>
+    </div>
+    <div class="copycard">
+      <strong>Your Owner Token (for OAuth sign-in)</strong>
+      <div class="copyline"><code id="tokView">••••••••••••••••••••••••••••</code><button class="btn ghost" onclick="revealTok(this)">Show</button><button class="btn primary" onclick="copyTok(this)">Copy</button></div>
+    </div>
+    <div class="small" style="display:flex;gap:16px;flex-wrap:wrap;margin-top:14px">
+      <a class="link" target="_blank" href="https://claude.ai/settings/connectors">Open Claude Connectors →</a>
+      <a class="link" target="_blank" href="https://chat.mistral.ai/connectors">Open Mistral Connectors →</a>
+    </div>
+    <p class="small">Reads work immediately. Writes and commands stay locked until you grant a 15-minute window with <code>handcium-harness hands allow</code>.</p>
+  </section>
+</main>
+<script>
+let step = 0, mode = 'tailscale', probeData = null, cachedTok = '';
+function go(n) {
+  step = n;
+  document.querySelectorAll('.step').forEach((el, i) => el.classList.toggle('active', i === n));
+  document.querySelectorAll('.dot').forEach((d, i) => {
+    d.classList.toggle('active', i === n);
+    d.classList.toggle('done', i < n);
+  });
+}
+function toggleSite(btn) {
+  btn.classList.toggle('sel');
+  btn.querySelector('.pill').textContent = btn.classList.contains('sel') ? 'Selected' : 'Optional';
+}
+function pickMode(m) {
+  mode = m;
+  document.getElementById('m-tailscale').classList.toggle('sel', m === 'tailscale');
+  document.getElementById('m-local').classList.toggle('sel', m === 'local');
+}
+async function runProbe() {
+  const list = document.getElementById('probeList');
+  list.innerHTML = '<div class="row"><span>Checking system…</span><span class="pill">Running</span></div>';
+  const r = await fetch('/api/probe'); const d = await r.json();
+  probeData = d.probe;
+  if (!document.getElementById('cwd').value) document.getElementById('cwd').value = d.defaultCWD || '';
+  if (!document.getElementById('boxes').value) document.getElementById('boxes').value = d.boxes || '';
+  const ts = probeData.tailscale;
+  list.innerHTML = [
+    row('System', probeData.os + ' / ' + probeData.arch, 'ok', 'Ready'),
+    row('Local port', ':' + probeData.port + (probeData.portReused ? ' (already running)' : ''), 'ok', 'Free'),
+    row('Tailscale', ts.message, ts.running ? 'ok' : 'warn', ts.running ? 'Connected' : (ts.installed ? 'Sign in' : 'Install')),
+  ].join('');
+  const warn = document.getElementById('tsWarn');
+  if (!ts.running && mode === 'tailscale') {
+    warn.style.display = 'block';
+    warn.textContent = ts.message + (ts.actionURL ? ' (' + ts.actionURL + ')' : '');
+  } else warn.style.display = 'none';
+}
+function row(k, v, cls, label) {
+  return `<div class="row"><div><strong>${k}</strong><div class="small" style="margin:0">${v}</div></div><span class="pill ${cls}">${label}</span></div>`;
+}
+async function applySetup() {
+  go(3);
+  const errBox = document.getElementById('applyErr');
+  errBox.style.display = 'none';
+  document.getElementById('doneBtn').disabled = true;
+  document.getElementById('verifyList').innerHTML = '<div class="row"><span>Configuring service & checking HTTPS…</span><span class="pill">Working</span></div>';
+  const r = await fetch('/api/apply', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      cwd: document.getElementById('cwd').value,
+      port: probeData ? probeData.port : 9888,
+      boxes: document.getElementById('boxes').value,
+      tunnelMode: mode
+    })
+  });
+  const d = await r.json();
+  if (!d.ok) {
+    errBox.style.display = 'block';
+    errBox.textContent = d.error + (d.actionURL ? ' — ' + d.actionURL : '');
+    document.getElementById('verifyList').innerHTML = '';
+    return;
+  }
+  document.getElementById('verifyList').innerHTML = (d.checks || []).map(c =>
+    row(c.name, c.detail, c.ok ? 'ok' : 'err', c.ok ? (c.status || 'OK') : 'Failed')
+  ).join('');
+  document.getElementById('mcpUrl').textContent = d.mcpURL || ('http://127.0.0.1:' + (probeData ? probeData.port : 9888) + '/mcp');
+  const allOk = (d.checks || []).length > 0 && d.checks.every(c => c.ok);
+  document.getElementById('doneBtn').disabled = !allOk;
+}
+async function ensureTok() {
+  if (cachedTok) return cachedTok;
+  const r = await fetch('/api/reveal-token', {method:'POST'}); const d = await r.json();
+  if (d.ok) cachedTok = d.token;
+  return cachedTok;
+}
+async function revealTok(btn) {
+  const el = document.getElementById('tokView');
+  if (btn.textContent === 'Show') {
+    el.textContent = await ensureTok(); btn.textContent = 'Hide';
+  } else {
+    el.textContent = '••••••••••••••••••••••••••••'; btn.textContent = 'Show';
+  }
+}
+async function copyTok(btn) {
+  await navigator.clipboard.writeText(await ensureTok());
+  btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1800);
+}
+async function copyText(id, btn) {
+  await navigator.clipboard.writeText(document.getElementById(id).textContent);
+  btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1800);
+}
+</script>
+</body>
+</html>

@@ -26,7 +26,7 @@ type ownedChromeStage string
 
 func (s ownedChromeStage) Error() string           { return errUnverifiedWindow.Error() }
 func (s ownedChromeStage) Unwrap() error           { return errUnverifiedWindow }
-func (s ownedChromeStage) HandCMSmokeStage() string { return string(s) }
+func (s ownedChromeStage) HandciumSmokeStage() string { return string(s) }
 
 // OwnedWindowDriver is the opt-in turn driver for one exact, trusted home in
 // the locally launched Harness Chromium. It does not attach to a system

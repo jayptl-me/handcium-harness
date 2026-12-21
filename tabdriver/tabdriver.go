@@ -167,14 +167,14 @@ func init() {
 	TokenPath = defaultTokenPath()
 }
 
-// BridgeURL is HANDCIUM_BRIDGE (legacy DIA_BRIDGE), refused unless loopback
+// BridgeURL is HANDCIUM_BRIDGE, refused unless loopback
 // http: this process sends the bridge token to it, so a non-loopback URL would
 // leak the credential.
 func BridgeURL() (string, error) {
 	raw := bridgecommand.BridgeURL(envcompat.Names("BRIDGE")...)
 	scoped, err := lease.ScopedURL(raw)
 	if err != nil {
-		return "", fmt.Errorf("HANDCIUM_BRIDGE (legacy DIA_BRIDGE) must be a loopback http origin: %w", err)
+		return "", fmt.Errorf("HANDCIUM_BRIDGE must be a loopback http origin: %w", err)
 	}
 	return strings.TrimSuffix(scoped, lease.ScopedPath), nil
 }
