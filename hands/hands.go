@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	ServerName    = "dia-hands"
+	ServerName    = "handcium-hands"
 	ServerVersion = "0.1.0"
 
 	// MaxText caps one tool result's text, far below the tunnel's 10 MiB.
@@ -40,7 +40,7 @@ const (
 
 var phoneSent atomic.Int64
 
-// Mode is HANDCIUM_HANDS_MODE (legacy DIA_HANDS_MODE): safe (read-only
+// Mode is HANDCIUM_HANDS_MODE: safe (read-only
 // verbs), trusted, or dangerous.
 var Mode = envMode()
 
@@ -96,7 +96,7 @@ func AllowPath() string {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "dia-hands", "allow.json")
+	return filepath.Join(home, ".local", "state", "handcium-hands", "allow.json")
 }
 
 func logLine(msg string) {

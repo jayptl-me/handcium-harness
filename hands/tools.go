@@ -247,7 +247,7 @@ func RunOnce(ctx context.Context, argvOrShell string, timeoutS float64, shell bo
 	cmd.Env = ChildEnv()
 	cmd.Stdin = nil
 	sysutil.DetachProcess(cmd)
-	out, err := os.CreateTemp("", "dia-hands-*.log")
+	out, err := os.CreateTemp("", "handcium-hands-*.log")
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
@@ -1062,6 +1062,6 @@ func AllowMain(ctx context.Context, argv []string) int {
 
 	fmt.Printf("granted %v for session %s in %s until %s\n", allow, cfg.SessionID, cfg.CWD,
 		time.Unix(int64(expires), 0).UTC().Format("2006-01-02T15:04:05Z"))
-	fmt.Printf("the ChatGPT tunnel reads it from %s\n", allowPath)
+	fmt.Printf("the hands server reads it from %s\n", allowPath)
 	return 0
 }

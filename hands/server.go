@@ -44,7 +44,7 @@ func ResolveServerConfig(sessionID, cwd string) (ServerConfig, error) {
 	return ServerConfig{SessionID: sessionID, CWD: resolved}, nil
 }
 
-// NewServer builds the dia-hands MCP server bound to cfg: the same tools, names
+// NewServer builds the handcium-hands MCP server bound to cfg: the same tools, names
 // and result shapes as Python's hand-rolled stdio server, on the official SDK.
 // Each handler attaches WithContext(ctx, cfg.CWD, cfg.SessionID) and runs
 // CallTool viaTunnel=true, so workspace confinement and tunnel grants apply.
