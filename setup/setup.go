@@ -342,8 +342,8 @@ func RenderLaunchAgent(cfg Config) string {
 	home, _ := os.UserHomeDir()
 	logPath := filepath.Join(home, "Library", "Logs", "handcium-hands-http", "run.log")
 	envBlock := ""
-	if strings.TrimSpace(cfg.Boxes) != "" {
-		envBlock = fmt.Sprintf("\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HANDCIUM_BOXES</key>\n\t\t<string>%s</string>\n\t</dict>\n", xmlEscape(strings.TrimSpace(cfg.Boxes)))
+	if norm := NormalizeBoxes(cfg.Boxes); norm != "" {
+		envBlock = fmt.Sprintf("\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HANDCIUM_BOXES</key>\n\t\t<string>%s</string>\n\t</dict>\n", xmlEscape(norm))
 	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -389,8 +389,8 @@ func RenderSystemdUnit(cfg Config) string {
 		parts = append(parts, "--public-url", shellQuote(strings.TrimRight(cfg.PublicURL, "/")))
 	}
 	envLine := ""
-	if strings.TrimSpace(cfg.Boxes) != "" {
-		envLine = fmt.Sprintf("Environment=HANDCIUM_BOXES=%s\n", strings.TrimSpace(cfg.Boxes))
+	if norm := NormalizeBoxes(cfg.Boxes); norm != "" {
+		envLine = fmt.Sprintf("Environment=HANDCIUM_BOXES=%s\n", norm)
 	}
 	return fmt.Sprintf(`[Unit]
 Description=Handcium Hands Streamable HTTP MCP Server
@@ -407,8 +407,113 @@ WantedBy=default.target
 `, envLine, strings.Join(parts, " "))
 }
 
+// NormalizeBoxes trims whitespace around comma-separated box names so
+// "mini-arm, compute-mini" becomes "mini-arm,compute-mini".
+func NormalizeBoxes(raw string) string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// ParseLaunchAgentConfig extracts cwd, boxes, port, and publicURL from an
+// existing macOS LaunchAgent plist so re-running setup preserves user choices.
+func ParseLaunchAgentConfig(data string) Config {
+	var cfg Config
+	// Extract HANDCIUM_BOXES value if present.
+	if idx := strings.Index(data, "<key>HANDCIUM_BOXES</key>"); idx >= 0 {
+		rest := data[idx:]
+		if s := strings.Index(rest, "<string>"); s >= 0 {
+			rest = rest[s+len("<string>"):]
+			if e := strings.Index(rest, "</string>"); e >= 0 {
+				cfg.Boxes = NormalizeBoxes(rest[:e])
+			}
+		}
+	}
+	// Extract <string> elements from ProgramArguments.
+	if idx := strings.Index(data, "<key>ProgramArguments</key>"); idx >= 0 {
+		rest := data[idx:]
+		if end := strings.Index(rest, "</array>"); end >= 0 {
+			rest = rest[:end]
+		}
+		var args []string
+		for {
+			s := strings.Index(rest, "<string>")
+			if s < 0 {
+				break
+			}
+			rest = rest[s+len("<string>"):]
+			e := strings.Index(rest, "</string>")
+			if e < 0 {
+				break
+			}
+			args = append(args, rest[:e])
+			rest = rest[e+len("</string>"):]
+		}
+		for i := 0; i < len(args)-1; i++ {
+			switch args[i] {
+			case "--cwd":
+				cfg.CWD = args[i+1]
+			case "--public-url":
+				cfg.PublicURL = args[i+1]
+			case "--session":
+				cfg.SessionID = args[i+1]
+			case "--http":
+				if _, ps, err := net.SplitHostPort(args[i+1]); err == nil {
+					var p int
+					if _, serr := fmt.Sscanf(ps, "%d", &p); serr == nil && p > 0 {
+						cfg.Port = p
+					}
+				}
+			}
+		}
+	}
+	return cfg
+}
+
+// ReadExistingConfig loads saved settings from the installed macOS LaunchAgent
+// if present, so re-running setup pre-fills the user's real values.
+func ReadExistingConfig() Config {
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "darwin" {
+		p := filepath.Join(home, "Library", "LaunchAgents", ServiceLabel+".plist")
+		if b, err := os.ReadFile(p); err == nil {
+			return ParseLaunchAgentConfig(string(b))
+		}
+	}
+	return Config{}
+}
+
+// bootstrapDarwinWithRetry handles macOS launchd's async bootout race, where an
+// immediate bootstrap returns "Bootstrap failed: 5: Input/output error".
+func bootstrapDarwinWithRetry(ctx context.Context, r Runner, uid, plistPath string) error {
+	target := "gui/" + uid + "/" + ServiceLabel
+	_, _, _ = r.Run(ctx, "launchctl", "bootout", target)
+	var lastErr string
+	for attempt := 0; attempt < 6; attempt++ {
+		if attempt > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		_, serr, err := r.Run(ctx, "launchctl", "bootstrap", "gui/"+uid, plistPath)
+		if err == nil {
+			return nil
+		}
+		lastErr = firstNonEmpty(serr, err.Error())
+		// Only retry transient unload races (exit 5 / I/O error / already in progress).
+		low := strings.ToLower(lastErr)
+		if !strings.Contains(low, "input/output error") && !strings.Contains(low, "5:") && !strings.Contains(low, "already") {
+			break
+		}
+	}
+	return fmt.Errorf("launchctl bootstrap failed: %s", lastErr)
+}
+
 // InstallService writes and (re)starts the OS background service.
 func InstallService(ctx context.Context, r Runner, cfg Config) (string, error) {
+	cfg.Boxes = NormalizeBoxes(cfg.Boxes)
 	home, _ := os.UserHomeDir()
 	switch runtime.GOOS {
 	case "darwin":
@@ -419,13 +524,17 @@ func InstallService(ctx context.Context, r Runner, cfg Config) (string, error) {
 		if err := os.MkdirAll(filepath.Join(home, "Library", "Logs", "handcium-hands-http"), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(plistPath, []byte(RenderLaunchAgent(cfg)), 0o644); err != nil {
+		tmp := plistPath + ".tmp"
+		if err := os.WriteFile(tmp, []byte(RenderLaunchAgent(cfg)), 0o644); err != nil {
+			return "", err
+		}
+		if err := os.Rename(tmp, plistPath); err != nil {
+			_ = os.Remove(tmp)
 			return "", err
 		}
 		uid := fmt.Sprintf("%d", os.Getuid())
-		_, _, _ = r.Run(ctx, "launchctl", "bootout", "gui/"+uid+"/"+ServiceLabel)
-		if _, serr, err := r.Run(ctx, "launchctl", "bootstrap", "gui/"+uid, plistPath); err != nil {
-			return plistPath, fmt.Errorf("launchctl bootstrap failed: %s", firstNonEmpty(serr, err.Error()))
+		if err := bootstrapDarwinWithRetry(ctx, r, uid, plistPath); err != nil {
+			return plistPath, err
 		}
 		return plistPath, nil
 	case "linux":

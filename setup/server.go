@@ -110,15 +110,27 @@ func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser b
 	}
 
 	mux.HandleFunc("GET /api/probe", authJSON(func(w http.ResponseWriter, req *http.Request) {
-		res := Probe(req.Context(), r, preferredPort)
-		cwdDefault, _ := os.Getwd()
+		existing := ReadExistingConfig()
+		port := preferredPort
+		if existing.Port > 0 {
+			port = existing.Port
+		}
+		res := Probe(req.Context(), r, port)
+		cwdDefault := existing.CWD
+		if cwdDefault == "" {
+			cwdDefault, _ = os.Getwd()
+		}
+		boxesDefault := existing.Boxes
+		if boxesDefault == "" {
+			boxesDefault = os.Getenv("HANDCIUM_BOXES")
+		}
 		exe, _ := os.Executable()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":         true,
 			"probe":      res,
 			"defaultCWD": cwdDefault,
 			"binaryPath": exe,
-			"boxes":      os.Getenv("HANDCIUM_BOXES"),
+			"boxes":      boxesDefault,
 		})
 	}))
 
@@ -234,8 +246,26 @@ func ServeWizard(ctx context.Context, r Runner, preferredPort int, openBrowser b
 func openURL(u string) {
 	switch runtime.GOOS {
 	case "darwin":
+		// Prefer a chromeless lightweight app window (no tabs, no address bar).
+		for _, bin := range []string{
+			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+			"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+			"/Applications/Chromium.app/Contents/MacOS/Chromium",
+		} {
+			if _, err := os.Stat(bin); err == nil {
+				_ = exec.Command(bin, "--app="+u, "--window-size=560,720").Start()
+				return
+			}
+		}
 		_ = exec.Command("open", u).Start()
 	case "linux":
+		for _, bin := range []string{"google-chrome", "chromium", "chromium-browser", "brave-browser"} {
+			if p, err := exec.LookPath(bin); err == nil {
+				_ = exec.Command(p, "--app="+u, "--window-size=560,720").Start()
+				return
+			}
+		}
 		_ = exec.Command("xdg-open", u).Start()
 	case "windows":
 		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()

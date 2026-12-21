@@ -145,3 +145,51 @@ func TestRenderServiceTemplates(t *testing.T) {
 		t.Fatalf("unexpected unit:\n%s", unit)
 	}
 }
+
+func TestNormalizeBoxesAndParseLaunchAgent(t *testing.T) {
+	if got := NormalizeBoxes("mini-arm, compute-mini , , flap-desk"); got != "mini-arm,compute-mini,flap-desk" {
+		t.Fatalf("NormalizeBoxes = %q", got)
+	}
+	cfg := Config{
+		SessionID:  "hands-http",
+		CWD:        "/tmp/handcium",
+		Port:       9890,
+		Boxes:      "mini-arm, compute-mini, flap-desk",
+		PublicURL:  "https://mac.tailnet.ts.net",
+		TokenPath:  "/tmp/tok",
+		BinaryPath: "/tmp/bin/handcium-harness",
+	}
+	plist := RenderLaunchAgent(cfg)
+	if strings.Contains(plist, "mini-arm, compute-mini") {
+		t.Fatalf("plist should normalize spaces in HANDCIUM_BOXES:\n%s", plist)
+	}
+	parsed := ParseLaunchAgentConfig(plist)
+	if parsed.CWD != "/tmp/handcium" || parsed.Port != 9890 || parsed.Boxes != "mini-arm,compute-mini,flap-desk" || parsed.PublicURL != "https://mac.tailnet.ts.net" {
+		t.Fatalf("ParseLaunchAgentConfig mismatch: %+v", parsed)
+	}
+}
+
+type flakyBootstrapRunner struct {
+	attempts int
+}
+
+func (f *flakyBootstrapRunner) LookPath(name string) (string, error) { return "/usr/bin/" + name, nil }
+func (f *flakyBootstrapRunner) Run(_ context.Context, _ string, args ...string) (string, string, error) {
+	if len(args) > 0 && args[0] == "bootstrap" {
+		f.attempts++
+		if f.attempts < 3 {
+			return "", "Bootstrap failed: 5: Input/output error", errors.New("exit 5")
+		}
+	}
+	return "", "", nil
+}
+
+func TestBootstrapDarwinRetriesOnIOError5(t *testing.T) {
+	r := &flakyBootstrapRunner{}
+	if err := bootstrapDarwinWithRetry(context.Background(), r, "501", "/tmp/test.plist"); err != nil {
+		t.Fatalf("expected retry success, got %v", err)
+	}
+	if r.attempts != 3 {
+		t.Fatalf("attempts = %d, want 3", r.attempts)
+	}
+}
