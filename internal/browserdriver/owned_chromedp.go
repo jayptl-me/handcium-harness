@@ -313,10 +313,10 @@ func (t *ownedChromeTab) Reload(ctx context.Context) error {
 	return t.chromedpTab.Reload(ctx)
 }
 
-func (t *ownedChromeTab) Close() {
+func (t *ownedChromeTab) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = t.owner.CloseTab(ctx, t.id)
+	return t.owner.CloseTab(ctx, t.id)
 }
 
 var (

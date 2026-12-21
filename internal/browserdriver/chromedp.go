@@ -460,8 +460,8 @@ func (t *chromedpTab) shutdown() error {
 
 // Close closes the chromedp tab (the registry entry is CloseTab's job;
 // Tab.Close only drops this handle's page).
-func (t *chromedpTab) Close() {
-	_ = t.shutdown()
+func (t *chromedpTab) Close() error {
+	err := t.shutdown()
 	if t.driver != nil {
 		t.driver.mu.Lock()
 		delete(t.driver.tabs, t.id)
@@ -470,6 +470,7 @@ func (t *chromedpTab) Close() {
 		}
 		t.driver.mu.Unlock()
 	}
+	return err
 }
 
 // Reload reloads the page via a location.reload evaluation (pointer-side,

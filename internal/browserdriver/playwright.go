@@ -610,14 +610,15 @@ func (t *playwrightTab) ID() int { return t.id }
 
 // Close detaches the CDP session, closes the page, and removes the
 // registry entry (same shape as rodTab.Close).
-func (t *playwrightTab) Close() {
+func (t *playwrightTab) Close() error {
 	t.detach()
-	_ = t.page.Close()
+	err := t.page.Close()
 	if t.driver != nil {
 		t.driver.mu.Lock()
 		delete(t.driver.tabs, t.id)
 		t.driver.mu.Unlock()
 	}
+	return err
 }
 
 func (t *playwrightTab) detach() {

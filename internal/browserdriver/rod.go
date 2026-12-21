@@ -523,17 +523,18 @@ func (t *rodTab) ID() int { return t.id }
 
 // Close closes the rod page (the registry entry is CloseTab's job;
 // Tab.Close only drops this handle's page).
-func (t *rodTab) Close() {
-	_ = t.page.Close()
+func (t *rodTab) Close() error {
+	err := t.page.Close()
 	if t.driver != nil {
 		t.driver.mu.Lock()
 		delete(t.driver.tabs, t.id)
 		delete(t.driver.byTarget, string(t.page.TargetID))
-		// Close has no error return; a failed registry write here is
-		// healed by the next attach's prune-against-live-pages pass.
-		_ = t.driver.saveRegistryLocked()
+		if regErr := t.driver.saveRegistryLocked(); err == nil {
+			err = regErr
+		}
 		t.driver.mu.Unlock()
 	}
+	return err
 }
 
 // Reload reloads the page and waits for it to load. rod's Reload goes

@@ -487,7 +487,7 @@ func (s *Server) modeRefusal(sessionID string) string {
 	if s.sessionMode(sessionID) != "read" {
 		return ""
 	}
-	return "this session is in Read only mode, so nothing was written and nothing was run. the user can switch the session's Mode to Build in T3 if this is what he wants."
+	return "this session is in Read only mode, so nothing was written and nothing was run. You can switch this session's Mode to Build in your client."
 }
 
 // goalNote is the standing-goal line repeated on every (non-slash) turn.

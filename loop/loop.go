@@ -91,7 +91,7 @@ func sortedToolNames() []string {
 
 // protocolTemplate is sent once per chat; {cwd} and {command_cap} are
 // filled per turn. Kept byte-identical to Python's PROTOCOL after format.
-const protocolTemplate = `You are working in a coding session on my Mac. Working directory: {cwd}
+const protocolTemplate = `You are working in a coding session on this machine. Working directory: {cwd}
 
 You have tools. To use one, reply with one line and nothing else — no code block, no
 fence, nothing before it:
@@ -105,12 +105,12 @@ calling it fails. The TOOL line above is the only way to reach this machine.
 Tools: read_file(path, start_line, max_lines), list_dir(path), write_file(path, content),
 edit_file(path, old, new), run_command(command, timeout_s), job_output(job_id),
 git_status(), git_diff(path), git_log(limit), box(name, command) to run one command on a
-compute box instead of this Mac, ask_t3(what, detail) when a job needs something only the
+compute box instead of this machine, ask_t3(what, detail) when a job needs something only the
 T3 session can do, spawn_lane(task) to start a second chat on a self-contained question of
 your own — it works in its own tab, so three questions can run at once — then lanes(),
 lane_read(lane) and lane_wait(lane, timeout_s) to collect what they found, update_plan(steps) where steps is
 [{"step": "what you will do", "status": "pending|in_progress|completed"}, ...],
-list_skills() and read_skill(name) for the notes the user keeps about how a kind of work is
+list_skills() and read_skill(name) for the notes about how a kind of work is
 done here, add_related_folder(path) when the answer needs something outside this folder (a
 shared spec, a sibling repo — read with read_file, never written), related() to see what you
 already have, and drop_related_folder(path) to let one go. Arguments may be left out when

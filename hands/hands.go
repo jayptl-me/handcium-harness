@@ -89,7 +89,7 @@ func relatedPath() string {
 	return filepath.Join(stateDir(), "related.json")
 }
 
-// AllowPath is the tunnel grant file: a fresh grant the user leaves here lets
+// AllowPath is the tunnel grant file: a fresh grant left here lets
 // the ChatGPT tunnel write or run until it expires.
 func AllowPath() string {
 	if p := os.Getenv("HANDCIUM_ALLOW_PATH"); p != "" {
@@ -523,8 +523,8 @@ func AllowGrants(ctx context.Context) map[string]bool {
 
 // ---- which folder needs no click --------------------------------------------
 
-// BuildFolders are the suffixes the user named for builds (29 Nov 2026): inside
-// one, a write or a Mac command needs no click; everything else does.
+// BuildFolders are the suffixes configured for builds: inside
+// one, a write or a local command needs no click; everything else does.
 var BuildFolders = []string{"Projects/Games/zombie-city"}
 
 func buildRoots(ctx context.Context) []string {
@@ -1286,8 +1286,24 @@ var macBuildPairVerbs = map[string]bool{
 	"pnpm": true, "go": true, "pip": true, "pip3": true,
 }
 
-// Boxes is the fixed list the one door to a compute box accepts.
-var Boxes = []string{"mini-arm", "compute-mini", "agents"}
+// Boxes is the list the one door to a compute box accepts, loaded from
+// HANDCIUM_BOXES (comma-separated). Empty by default so installs ship no
+// private hostnames.
+var Boxes = envBoxes()
+
+func envBoxes() []string {
+	raw := strings.TrimSpace(os.Getenv("HANDCIUM_BOXES"))
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for _, name := range strings.Split(raw, ",") {
+		if n := strings.TrimSpace(name); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 var boxAllow = map[string]bool{
 	"ls": true, "cat": true, "head": true, "tail": true, "wc": true, "grep": true,

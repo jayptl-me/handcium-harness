@@ -23,8 +23,8 @@ import (
 // Seams core fills in production; nil defaults keep the honest refusal
 // shapes Python gives when the other half is unavailable.
 
-// NotifySend sends one line to the user's phone (core notify). Nil means the
-// phone half is not available.
+// NotifySend sends one line to the user's phone (core notify). Nil means
+// the phone half is not available.
 var NotifySend func(text string) map[string]any
 
 // StuckRow returns one session's recovery row text (core stuck). Nil falls
@@ -366,7 +366,7 @@ func CheckCommand(ctx context.Context, command string) map[string]any {
 		logLine(fmt.Sprintf("refused compute on the Mac: %.90s -> %s", command, built))
 		return map[string]any{
 			"ok": false, "blocked": true, "compute": true,
-			"error":   fmt.Sprintf("blocked: %q is a build, a test or an install, and those run on a compute box, never on this Mac. Use box(name, command) with name='mini-arm' (or 'compute-mini'). Nothing ran.", built),
+			"error":   fmt.Sprintf("blocked: %q is a build, a test or an install, and those run on a compute box, never on this machine. Use box(name, command) with a configured box name (set HANDCIUM_BOXES if none are listed). Nothing ran.", built),
 			"command": command,
 		}
 	}
@@ -404,8 +404,12 @@ func Box(ctx context.Context, name, command, action string) map[string]any {
 		}
 	}
 	if !known {
+		hint := "the local machine is not a box; pick one of the names above"
+		if len(Boxes) == 0 {
+			hint = "no compute boxes are configured; set HANDCIUM_BOXES to a comma-separated list of box names"
+		}
 		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown box %q", alias),
-			"boxes": Boxes, "hint": "the Mac is not a box; pick one of the names above"}
+			"boxes": Boxes, "hint": hint}
 	}
 	if action == "health" {
 		command = "uname -sr; nproc; df -h / | tail -1"
@@ -430,7 +434,7 @@ func AskT3(ctx context.Context, what, detail string) (map[string]any, error) {
 	text := strings.TrimSpace(what)
 	if text == "" {
 		return map[string]any{"ok": false,
-			"error": "say what you need in `what` — for example: 'copy this project to mini-arm and run the Godot import, then tell me the exit line'"}, nil
+			"error": "say what you need in `what` — for example: 'copy this project to a compute box and run the Godot import, then tell me the exit line'"}, nil
 	}
 	wd, err := WorkingDir(ctx)
 	if err != nil {
@@ -675,7 +679,7 @@ func NotifyPhone(text, why string) map[string]any {
 	body := strings.TrimSpace(text)
 	if body == "" {
 		return map[string]any{"ok": false, "sent": false,
-			"error": "say what to send in `text` — a blank message would buzz his phone for nothing"}
+			"error": "say what to send in `text` — a blank message would buzz their phone for nothing"}
 	}
 	if NotifySend == nil {
 		return map[string]any{"ok": false, "sent": false, "error": "the phone half is not available (notify not wired)"}
@@ -716,7 +720,7 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 	}
 	if expect == "" {
 		return map[string]any{"ok": false, "ran": false,
-			"error": "a step needs `expect` — what he should see when it worked. Without it the step cannot be marked done or failed, only guessed at"}, nil
+			"error": "a step needs `expect` — what they should see when it worked. Without it the step cannot be marked done or failed, only guessed at"}, nil
 	}
 	wd, err := WorkingDir(ctx)
 	if err != nil {
@@ -882,7 +886,7 @@ func CallTool(ctx context.Context, name string, args map[string]any, viaTunnel b
 			}
 			return map[string]any{
 				"ok": false, "needs_human": true, "tool": name,
-				"error": fmt.Sprintf("the ChatGPT tunnel may not %s without a fresh grant from the user. He runs, on this Mac: handcium hands allow --session %s --cwd %s --minutes 15 %s - and this call works until it expires. Nothing was written or run.", what, sess, dir, flag),
+				"error": fmt.Sprintf("the ChatGPT tunnel may not %s without a fresh grant. Run, on this machine: handcium hands allow --session %s --cwd %s --minutes 15 %s - and this call works until it expires. Nothing was written or run.", what, sess, dir, flag),
 			}, nil
 		}
 	}

@@ -82,7 +82,7 @@ func NewServer(cfg ServerConfig) (*mcp.Server, error) {
 		func(ctx context.Context, in jobOutputIn) (map[string]any, error) {
 			return CallTool(ctx, "job_output", toArgs(in), true)
 		})
-	add(srv, bound, "box", "Run ONE command on a compute box (mini-arm, compute-mini, agents) instead of this Mac. Use it for anything that builds, tests or installs. Allowed verbs are reads and builds only; nothing that deletes, escalates or pushes. Hard cap 100 seconds.",
+	add(srv, bound, "box", "Run ONE command on a compute box from the configured box list (HANDCIUM_BOXES) instead of this machine. Use it for anything that builds, tests or installs. Allowed verbs are reads and builds only; nothing that deletes, escalates or pushes. Hard cap 100 seconds.",
 		func(ctx context.Context, in boxIn) (map[string]any, error) {
 			return CallTool(ctx, "box", toArgs(in), true)
 		})
@@ -102,7 +102,7 @@ func NewServer(cfg ServerConfig) (*mcp.Server, error) {
 		func(ctx context.Context, in gitLogIn) (map[string]any, error) {
 			return CallTool(ctx, "git_log", toArgs(in), true)
 		})
-	add(srv, bound, "list_skills", "List the skill notes kept on this Mac, one line each. Read-only.",
+	add(srv, bound, "list_skills", "List the skill notes kept on this machine, one line each. Read-only.",
 		func(ctx context.Context, in emptyIn) (map[string]any, error) {
 			return CallTool(ctx, "list_skills", toArgs(in), true)
 		})
@@ -130,7 +130,7 @@ func NewServer(cfg ServerConfig) (*mcp.Server, error) {
 		func(ctx context.Context, in dropRelatedIn) (map[string]any, error) {
 			return CallTool(ctx, "drop_related_folder", toArgs(in), true)
 		})
-	add(srv, bound, "step_for_you", "Hand a step to the user that only a person may do — a sign-in, a key, a command on a machine the harness must not touch, a payment. Give the exact command, the folder and what he should see when it worked. It is NEVER run; it becomes a card and waits for him.",
+	add(srv, bound, "step_for_you", "Hand a step to the user that only a person may do — a sign-in, a key, a command on a machine the harness must not touch, a payment. Give the exact command, the folder and what they should see when it worked. It is NEVER run; it becomes a card and waits for them.",
 		func(ctx context.Context, in stepForYouIn) (map[string]any, error) {
 			return CallTool(ctx, "step_for_you", toArgs(in), true)
 		})
@@ -247,7 +247,7 @@ type jobOutputIn struct {
 }
 
 type boxIn struct {
-	Name    string  `json:"name" jsonschema:"Box name: mini-arm, compute-mini or agents."`
+	Name    string  `json:"name" jsonschema:"Box name from the configured boxes (HANDCIUM_BOXES)."`
 	Command *string `json:"command,omitempty" jsonschema:"The command e.g. godot --headless --import"`
 	Action  *string `json:"action,omitempty" jsonschema:"sh runs the command and health checks the box"`
 }
@@ -288,13 +288,13 @@ type dropRelatedIn struct {
 type stepForYouIn struct {
 	Command string  `json:"command" jsonschema:"The exact command (or click) the user should perform."`
 	Folder  *string `json:"folder,omitempty" jsonschema:"Where to run it. Defaults to the working folder."`
-	Expect  string  `json:"expect" jsonschema:"What he should see when it worked. Required."`
+	Expect  string  `json:"expect" jsonschema:"What they should see when it worked. Required."`
 	Why     *string `json:"why,omitempty" jsonschema:"Why this needs a human rather than a tool."`
 }
 
 type stepDoneIn struct {
 	StepID string  `json:"step_id" jsonschema:"The id step_for_you returned."`
-	Result *string `json:"result,omitempty" jsonschema:"What it printed or what he saw."`
+	Result *string `json:"result,omitempty" jsonschema:"What it printed or what they saw."`
 	Failed *bool   `json:"failed,omitempty"`
 }
 

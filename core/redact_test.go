@@ -63,7 +63,7 @@ func TestRedactSurvivors(t *testing.T) {
 		"The quick brown fox jumped over the lazy dog, twice.",
 		"Read the notes at https://example.com/2026/12/03/long-article-slug-here before you start.",
 		"https://cdn.example.com/a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6/sprite.png",
-		"/Users/you/Development/Projects/PersonalProjects/dia-agent/read_web.py",
+		"/tmp/example/read_web.py",
 		"#aabbcc",
 		"commit a1b2c3d on the lane branch",
 		"pneumonoultramicroscopicsilicovolcanoconiosis",

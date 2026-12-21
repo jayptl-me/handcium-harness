@@ -232,10 +232,11 @@ func (t *stubTab) ID() int { return t.id }
 
 // Close marks the page closed (the registry entry is CloseTab's job;
 // Tab.Close only drops this handle's page state).
-func (t *stubTab) Close() {
+func (t *stubTab) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.text = ""
+	return nil
 }
 
 // Reload resets the page to its booted state (no answer yet).

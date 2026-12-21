@@ -38,13 +38,13 @@ var (
 		{"gpt-6-astra", "GPT-6 Astra", "in Older models; only if the page offers it"},
 		{"gpt-6-sol", "GPT-6 Sol", "in Older models; only if the page offers it"},
 		{"gpt-6", "GPT-6", "in Older models; only if the page offers it"},
-		{"gpt-5-6-sol", "GPT-5.6 Sol", "leaving the page on December 23"},
-		{"gpt-5-6", "GPT-5.6", "leaving the page on December 23"},
-		{"gpt-5-6-terra", "GPT-5.6 Terra", "leaving the page on December 23"},
-		{"gpt-5-6-luna", "GPT-5.6 Luna", "leaving the page on December 23"},
+		{"gpt-5-6-sol", "GPT-5.6 Sol", "in Older models; only if the page offers it"},
+		{"gpt-5-6", "GPT-5.6", "in Older models; only if the page offers it"},
+		{"gpt-5-6-terra", "GPT-5.6 Terra", "in Older models; only if the page offers it"},
+		{"gpt-5-6-luna", "GPT-5.6 Luna", "in Older models; only if the page offers it"},
 	}
 	ClaudeCatalog = []Entry{
-		{"sonnet-5-5", "Sonnet 5.5", "most efficient; the page default on this account"},
+		{"sonnet-5-5", "Sonnet 5.5", "most efficient"},
 		{"haiku-5-5", "Haiku 5.5", "fastest for quick answers"},
 		{"sonnet-5", "Sonnet 5", "in More models"},
 		{"fable-5-2", "Fable 5.2", "locked unless Pro, Max, or Ultra"},
