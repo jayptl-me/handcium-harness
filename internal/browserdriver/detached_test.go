@@ -60,6 +60,7 @@ type unit3HelperResult struct {
 // and os.Exit(0)s WITHOUT any stop — simulating a per-turn process ending.
 // Mode B attaches to the persisted browser/registry and reads the state.
 func TestDetachedHelperProcess(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	mode := os.Getenv(unit3HelperModeEnv)
 	if mode == "" {
 		return
@@ -210,6 +211,7 @@ func unit3AssertStateFilesGone(t *testing.T, profile string) {
 // live tab (in-memory window state proves it — a relaunched browser/page
 // would read mem=""); a fresh instance's Shutdown then cleans everything.
 func TestDetachedCrossProcessContinuity(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	_, url := startRodFixture(t)
 	ctx := context.Background()
 	profile := t.TempDir()
@@ -254,6 +256,7 @@ func TestDetachedCrossProcessContinuity(t *testing.T) {
 // the running browser — same control URL, same pid — and StopForeground /
 // detached Stop must leave the browser alive; only Shutdown ends it.
 func TestDetachedSecondAttachNoDuplicate(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	_, url := startRodFixture(t)
 	ctx := context.Background()
 	profile := t.TempDir()

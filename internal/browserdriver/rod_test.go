@@ -56,6 +56,7 @@ func startRod(t *testing.T, profile string) *browserdriver.Rod {
 // one raw CDP command (Runtime.evaluate) returns its result member, and
 // Reload lands cleanly. Stop is exercised by the cleanup.
 func TestRodHeadlessEvalCDPReload(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	_, url := startRodFixture(t)
 	ctx := context.Background()
 	b := startRod(t, t.TempDir())
@@ -116,6 +117,7 @@ func TestRodHeadlessEvalCDPReload(t *testing.T) {
 // dir; both must be back. This is the rod round-trip only — SIGKILL
 // dirty-shutdown / lock recovery stays in later units.
 func TestRodProfilePersistence(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	_, url := startRodFixture(t)
 	ctx := context.Background()
 	profile := t.TempDir()

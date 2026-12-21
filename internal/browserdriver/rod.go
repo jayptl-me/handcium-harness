@@ -397,7 +397,7 @@ func (r *Rod) EnsureWindow(ctx context.Context) (int, error) {
 	if !r.started {
 		return 0, errRodNotStarted
 	}
-	return 0, nil
+	return 1, nil
 }
 
 // Claim opens a new rod page at url and registers it under the next int id

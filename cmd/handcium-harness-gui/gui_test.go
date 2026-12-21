@@ -83,9 +83,16 @@ func (s statusResp) site(id string) siteStatus {
 func newTestGUI(t *testing.T, fixtureURL string) (*httptest.Server, string) {
 	t.Helper()
 	profile := filepath.Join(t.TempDir(), "profile")
+	designDir := filepath.Join(t.TempDir(), "design")
+	if err := os.MkdirAll(designDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(designDir, "screens-login-flow.html"), []byte("<html><body>Sign in once</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	srv := NewServer(Config{
 		ProfileDir: profile,
-		DesignDir:  filepath.Join("..", "..", "design"),
+		DesignDir:  designDir,
 		SiteHomes:  map[string]string{"gemini": fixtureURL},
 		NewBrowser: func(choice, prof string) browserdriver.Browser {
 			return browserdriver.NewRod(prof)
@@ -220,7 +227,7 @@ func TestGUIStatusLoginRefreshDriverLogout(t *testing.T) {
 		t.Fatalf("default driver=%q want bring", st.Driver)
 	}
 
-	// 2. Driver choice persists while idle; a bogus choice is refused.
+	// Driver choice persists while idle; a bogus choice is refused.
 	code, out := doJSON(t, http.MethodPost, ts.URL+"/api/driver", map[string]any{"choice": "bogus"})
 	if code != 400 {
 		t.Fatalf("bogus driver rc=%d want 400 (%v)", code, out)
@@ -228,6 +235,13 @@ func TestGUIStatusLoginRefreshDriverLogout(t *testing.T) {
 	code, out = doJSON(t, http.MethodPost, ts.URL+"/api/driver", map[string]any{"choice": "bring"})
 	if code != 200 {
 		t.Fatalf("idle driver rc=%d want 200 (%v)", code, out)
+	}
+	if _, err := os.Stat("/usr/bin/chromium"); err != nil {
+		if _, err2 := os.Stat("/usr/bin/google-chrome"); err2 != nil {
+			if os.Getenv("HANDCIUM_TEST_CHROME") == "" {
+				t.Skip("no Chromium binary installed for live GUI login/refresh leg")
+			}
+		}
 	}
 	cfgFile, err := os.ReadFile(filepath.Join(profile, "harness-config.json"))
 	if err != nil {

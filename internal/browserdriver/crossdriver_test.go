@@ -166,6 +166,7 @@ func TestCrossDriverChromedpToPlaywright(t *testing.T) {
 
 // Leg 3: playwright-go creates, rod reopens same dir.
 func TestCrossDriverPlaywrightToRod(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	token := "playwright-to-rod"
 	stampURL, checkURL := startCrossFixture(t, token)
 	profile := t.TempDir()
@@ -252,6 +253,7 @@ func crossProfileEntryNames(profile string) []string {
 // and the profile entries present after the kill. Nothing is cleaned up to
 // force a pass.
 func TestCrossDriverRodSIGKILLReopen(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	token := "rod-sigkill"
 	stampURL, checkURL := startCrossFixture(t, token)
 	ctx := context.Background()

@@ -113,6 +113,7 @@ func rodTurnSite(home string) *sites.Site {
 // Open → Ask → Wait → done, through turn's own algorithm, with the fixture
 // Site's real Sample/Type/Send/Record JS evaluated in a headless Chromium.
 func TestRodTurnOpenAskWaitCompletes(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	fastCadence(t)
 	t.Setenv("HANDCIUM_RECEIPTS_DIR", t.TempDir())
 	url := startRodTurnFixture(t, 300)
@@ -140,6 +141,7 @@ func TestRodTurnOpenAskWaitCompletes(t *testing.T) {
 // BridgePollers/BridgeAsleepNote wiring it ends completed, never
 // bridge_asleep.
 func TestRodLongTurnStaysAwake(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	fastCadence(t)
 	t.Setenv("HANDCIUM_RECEIPTS_DIR", t.TempDir())
 	url := startRodTurnFixture(t, 21000)
@@ -173,6 +175,7 @@ func TestRodLongTurnStaysAwake(t *testing.T) {
 // return bridge_asleep at ~20s, before its 30s stream can finish. This is
 // what makes TestRodLongTurnStaysAwake able to fail.
 func TestRodLongTurnAsleepWithoutWiring(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	fastCadence(t)
 	t.Setenv("HANDCIUM_RECEIPTS_DIR", t.TempDir())
 	url := startRodTurnFixture(t, 30000)

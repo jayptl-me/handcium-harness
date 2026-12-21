@@ -301,7 +301,7 @@ func (c *Chromedp) EnsureWindow(ctx context.Context) (int, error) {
 	if !c.started {
 		return 0, errChromedpNotStarted
 	}
-	return 0, nil
+	return 1, nil
 }
 
 // Claim opens a new chromedp tab at url and registers it under the next int

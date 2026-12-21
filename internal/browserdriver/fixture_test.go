@@ -70,8 +70,8 @@ func TestDriverRegistry(t *testing.T) {
 	d := b.Driver()
 
 	win, err := d.EnsureWindow(ctx)
-	if err != nil || win != 0 {
-		t.Fatalf("EnsureWindow = %d, %v; want 0, nil (faked window semantics)", win, err)
+	if err != nil || win != 1 {
+		t.Fatalf("EnsureWindow = %d, %v; want 1, nil (single managed window)", win, err)
 	}
 	// ActivateTab/TidyWindows are faked no-ops.
 	if err := d.ActivateTab(ctx, 0); err != nil {

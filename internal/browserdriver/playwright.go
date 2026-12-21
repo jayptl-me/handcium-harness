@@ -495,7 +495,7 @@ func (p *Playwright) EnsureWindow(ctx context.Context) (int, error) {
 	if !p.started {
 		return 0, errPlaywrightNotStarted
 	}
-	return 0, nil
+	return 1, nil
 }
 
 // Claim opens a new playwright page at url and registers it under the next

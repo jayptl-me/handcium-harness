@@ -37,6 +37,7 @@ func TestCrossDriverChromedpToChromedpControl(t *testing.T) {
 // with control A this isolates whether a chromedp-written profile's
 // localStorage is readable by any other driver at the aligned build.
 func TestCrossDriverChromedpToRodControl(t *testing.T) {
+	_ = findChromedpExecutableForTest(t)
 	token := "chromedp-to-rod"
 	stampURL, checkURL := startCrossFixture(t, token)
 	profile := t.TempDir()
