@@ -320,8 +320,9 @@ func TestWebOnHalfwayFailureTurnsEverythingBackOff(t *testing.T) {
 	if _, ok := grants["other"]; !ok {
 		t.Fatalf("unrelated grant was removed by cleanup: %+v", grants)
 	}
-	if len(f.timers) != 0 {
-		t.Fatalf("timers started after failed on: %v", f.timers)
+	// The timer starts before any door opens, so a failed start must stop it again.
+	if len(f.timers) != 1 || len(f.killed) != 1 || f.killed[0] != f.nextPID {
+		t.Fatalf("timers=%v killed=%v, want the one timer stopped", f.timers, f.killed)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "state.json")); !os.IsNotExist(err) {
 		t.Fatalf("state.json survived failed on (err=%v)", err)
