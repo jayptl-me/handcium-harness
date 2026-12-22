@@ -27,13 +27,14 @@ var subcommands = map[string]bool{
 	"hands":  true,
 	"models": true,
 	"setup":  true,
+	"web":    true,
 }
 
 func main() {
 	os.Exit(run(os.Args))
 }
 
-const usageFmt = "usage: %s [agent|hands|models|setup]\n"
+const usageFmt = "usage: %s [agent|hands|models|setup|web]\n"
 
 func run(argv []string) int {
 	if len(argv) == 0 {
@@ -63,6 +64,8 @@ func run(argv []string) int {
 		return runModels(args)
 	case "setup":
 		return runSetup(ctx, args)
+	case "web":
+		return runWeb(ctx, args)
 	default:
 		fmt.Fprintf(os.Stderr, usageFmt, prog)
 		return 2

@@ -55,6 +55,21 @@ tailscale funnel --bg 9888
 - **Mistral Le Chat:** Connectors → `+ Add Connector` → Custom MCP Connector → same `/mcp` URL with `Authorization: Bearer <token>`.
 - Same 15-min fail-closed `hands allow` gate applies to writes, shell commands, and `box`.
 
+### Web access on and off (macOS)
+
+```bash
+handcium-harness web on --hours 2   # start tunnel, tunnel-pro, hands-http (max 8h)
+handcium-harness web status         # on/off per door, time left, public address
+handcium-harness web off            # stop all three jobs and remove grants
+```
+
+Put the three launchd plist files in `~/.local/state/handcium-hands/web/`
+(never `~/Library/LaunchAgents`). `web on` bootstraps them with `launchctl`,
+writes matching write+run grants, checks the local `/healthz` doors on ports
+8080, 8081 and 9888, and starts one detached auto-off timer. `web off` stops
+the jobs, removes the grants and cancels the timer; a second `web on` replaces
+the timer.
+
 ## Development
 
 ```bash
