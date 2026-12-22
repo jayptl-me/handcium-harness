@@ -28,6 +28,8 @@ const (
 	webRetryTimes   = 6
 	webRetryWait    = 300 * time.Millisecond
 	webTimerPoll    = 30 * time.Second
+	webHealthTries  = 30
+	webHealthWait   = 500 * time.Millisecond
 )
 
 type webDoor struct {
@@ -38,8 +40,8 @@ type webDoor struct {
 }
 
 var webDoors = []webDoor{
-	{Name: "tunnel", Label: "me.jayptl.handcium-tunnel", Port: 8080, Session: "tunnel"},
-	{Name: "tunnel-pro", Label: "me.jayptl.handcium-tunnel-pro", Port: 8081, Session: "tunnel-pro"},
+	{Name: "tunnel", Label: "me.jayptl.handcium-tunnel", Port: 8080, Session: "handcium-tunnel"},
+	{Name: "tunnel-pro", Label: "me.jayptl.handcium-tunnel-pro", Port: 8081, Session: "handcium-tunnel-pro"},
 	{Name: "hands-http", Label: "me.jayptl.handcium-hands-http", Port: 9888, Session: "hands-http"},
 }
 
@@ -55,6 +57,7 @@ var (
 	webBootout    = defaultWebBootout
 	webStartTimer = defaultWebStartTimer
 	webKill       = defaultWebKill
+	webIsTimer    = defaultWebIsTimer
 	webExec       = os.Executable
 	webStateDir   = defaultWebStateDir
 )
@@ -140,6 +143,19 @@ func runWebOn(ctx context.Context, args []string) int {
 		fmt.Printf("replaced running timer (pid %d)\n", pid)
 	}
 
+	// The auto-off timer starts before any door opens, so a crash halfway can
+	// never leave a door open for good.
+	pid, err := webStartTimer(end)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "handcium-harness web on: start auto-off timer: %v\n", err)
+		return 1
+	}
+	if err := writeWebTimerPID(dir, pid); err != nil {
+		_ = webKill(pid)
+		fmt.Fprintf(os.Stderr, "handcium-harness web on: %v\n", err)
+		return 1
+	}
+
 	uid := strconv.Itoa(webGetuid())
 	metas := map[string]webDoorMeta{}
 	started := []webDoor{}
@@ -195,15 +211,20 @@ func runWebOn(ctx context.Context, args []string) int {
 		performWebOff(ctx, true)
 		return 1
 	}
-	pid, err := webStartTimer(end)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "handcium-harness web on: start auto-off timer: %v\n", err)
-		performWebOff(ctx, true)
-		return 1
+	// The doors need a few seconds to come up; do not call them off too early.
+	for try := 0; try < webHealthTries; try++ {
+		up := 0
+		for _, d := range started {
+			if webHealth(d.Port) {
+				up++
+			}
+		}
+		if up == len(started) {
+			break
+		}
+		webSleep(webHealthWait)
 	}
-	if err := writeWebTimerPID(dir, pid); err != nil {
-		_ = webKill(pid)
-		fmt.Fprintf(os.Stderr, "handcium-harness web on: %v\n", err)
+	if ctx.Err() != nil {
 		performWebOff(ctx, true)
 		return 1
 	}
@@ -304,6 +325,8 @@ func webBootstrapWithRetry(ctx context.Context, uid, plistPath string) error {
 }
 
 func performWebOff(ctx context.Context, printDetails bool) {
+	// Ctrl+C during "on" cancels ctx; turning off must still finish.
+	ctx = context.WithoutCancel(ctx)
 	dir := webStateDir()
 	sessions := webDoorSessions(dir)
 	stoppedTimerPID, hadTimer := stopWebTimer()
@@ -406,7 +429,8 @@ func stopWebTimer() (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	if pid != webGetpid() {
+	// After a restart the number may belong to something else entirely.
+	if pid != webGetpid() && webIsTimer(pid) {
 		_ = webKill(pid)
 	}
 	_ = os.Remove(filepath.Join(dir, "timer.pid"))
@@ -622,6 +646,11 @@ func defaultWebStartTimer(at time.Time) (int, error) {
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 	return pid, nil
+}
+
+func defaultWebIsTimer(pid int) bool {
+	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && strings.Contains(string(out), " web off --at ")
 }
 
 func defaultWebKill(pid int) error {

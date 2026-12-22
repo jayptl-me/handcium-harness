@@ -59,14 +59,15 @@ func newWebFixture(t *testing.T) *webFixture {
 	origNow, origSleep, origStateDir := webNow, webSleep, webStateDir
 	origAllow, origHealth := webAllow, webHealth
 	origBootstrap, origBootout := webBootstrap, webBootout
-	origStartTimer, origKill := webStartTimer, webKill
+	origStartTimer, origKill, origIsTimer := webStartTimer, webKill, webIsTimer
+	webIsTimer = func(int) bool { return true }
 	f.originalAllow = webAllow
 	t.Cleanup(func() {
 		webGOOS, webGetuid, webGetpid = origGOOS, origGetuid, origGetpid
 		webNow, webSleep, webStateDir = origNow, origSleep, origStateDir
 		webAllow, webHealth = origAllow, origHealth
 		webBootstrap, webBootout = origBootstrap, origBootout
-		webStartTimer, webKill = origStartTimer, origKill
+		webStartTimer, webKill, webIsTimer = origStartTimer, origKill, origIsTimer
 	})
 
 	webGOOS = "darwin"
@@ -188,7 +189,7 @@ func TestWebOnStartsJobsGrantsTimerAndHealth(t *testing.T) {
 	}
 
 	grants := f.grants()
-	for _, session := range []string{"tunnel", "tunnel-pro", "hands-http"} {
+	for _, session := range []string{"handcium-tunnel", "handcium-tunnel-pro", "hands-http"} {
 		g, ok := grants[session]
 		if !ok {
 			t.Fatalf("missing grant %q in %+v", session, grants)
@@ -286,7 +287,7 @@ func TestWebOnHalfwayFailureTurnsEverythingBackOff(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(f.allowPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seed := `{"tunnel":{"cwd":"` + f.project + `","expires":9999999999,"allow":["write","run"]},"other":{"cwd":"` + f.project + `","expires":9999999999,"allow":["run"]}}`
+	seed := `{"handcium-tunnel":{"cwd":"` + f.project + `","expires":9999999999,"allow":["write","run"]},"other":{"cwd":"` + f.project + `","expires":9999999999,"allow":["run"]}}`
 	if err := os.WriteFile(f.allowPath, []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +314,7 @@ func TestWebOnHalfwayFailureTurnsEverythingBackOff(t *testing.T) {
 		t.Fatalf("cleanup bootouts %v missing already-started tunnel job", f.bootouts)
 	}
 	grants := f.grants()
-	if _, ok := grants["tunnel"]; ok {
+	if _, ok := grants["handcium-tunnel"]; ok {
 		t.Fatalf("tunnel grant survived failed on: %+v", grants)
 	}
 	if _, ok := grants["other"]; !ok {
@@ -367,7 +368,7 @@ func TestWebSecondOnReplacesOldTimerAndGrants(t *testing.T) {
 		t.Fatalf("second on bootstraps = %v, want 3", f.bootstraps)
 	}
 	secondGrants := f.grants()
-	for _, session := range []string{"tunnel", "tunnel-pro", "hands-http"} {
+	for _, session := range []string{"handcium-tunnel", "handcium-tunnel-pro", "hands-http"} {
 		if secondGrants[session].Expires <= firstGrants[session].Expires {
 			t.Fatalf("grant %q was not extended: first=%v second=%v", session, firstGrants[session], secondGrants[session])
 		}
@@ -380,7 +381,7 @@ func TestWebOffAtExpiresAfterSleep(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(f.allowPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(f.allowPath, []byte(`{"tunnel":{"cwd":"`+f.project+`","expires":9999999999,"allow":["write","run"]}}`), 0o600); err != nil {
+	if err := os.WriteFile(f.allowPath, []byte(`{"handcium-tunnel":{"cwd":"`+f.project+`","expires":9999999999,"allow":["write","run"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now().Truncate(time.Second)
@@ -459,10 +460,10 @@ func TestWebMissingPlistIsSkipped(t *testing.T) {
 		t.Fatalf("bootstraps = %v, want only 2", f.bootstraps)
 	}
 	grants := f.grants()
-	if _, ok := grants["tunnel-pro"]; ok {
+	if _, ok := grants["handcium-tunnel-pro"]; ok {
 		t.Fatalf("grant written for skipped door: %+v", grants)
 	}
-	if _, ok := grants["tunnel"]; !ok {
+	if _, ok := grants["handcium-tunnel"]; !ok {
 		t.Fatalf("tunnel grant missing: %+v", grants)
 	}
 }
@@ -549,4 +550,43 @@ func containsInt(xs []int, want int) bool {
 		}
 	}
 	return false
+}
+
+func TestWebOffNeverKillsAStranger(t *testing.T) {
+	f := newWebFixture(t)
+	webIsTimer = func(int) bool { return false } // the number was reused after a restart
+	if err := writeWebTimerPID(f.dir, 777); err != nil {
+		t.Fatal(err)
+	}
+	performWebOff(context.Background(), false)
+	if len(f.killed) != 0 {
+		t.Fatalf("killed %v", f.killed)
+	}
+}
+
+func TestWebCancelledOnStillTurnsOff(t *testing.T) {
+	f := newWebFixture(t)
+	f.writeAllPlists()
+	ctx, cancel := context.WithCancel(context.Background())
+	f.bootstrapFn = func(context.Context, string, string) error { cancel(); return nil }
+	var offErr error
+	f.bootoutFn = func(c context.Context, _, _ string) error { offErr = c.Err(); return nil }
+	if code := runWebOn(ctx, nil); code == 0 {
+		t.Fatal("a cancelled on reported success")
+	}
+	if offErr != nil {
+		t.Fatalf("turning off ran with a cancelled context: %v", offErr)
+	}
+	if len(f.grants()) != 0 {
+		t.Fatalf("grants left behind: %v", f.grants())
+	}
+}
+
+func TestWebSessionsMatchTheRealTunnels(t *testing.T) {
+	want := []string{"handcium-tunnel", "handcium-tunnel-pro", "hands-http"}
+	for i, d := range webDoors {
+		if d.Session != want[i] {
+			t.Fatalf("door %s grants session %q, want %q", d.Name, d.Session, want[i])
+		}
+	}
 }
