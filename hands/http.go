@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/jayptl-me/handcium-harness/internal/envcompat"
 )
 
 const (
@@ -48,6 +50,11 @@ type HTTPConfig struct {
 	// AllowedRedirectHosts is the exact HTTPS host allowlist for OAuth return
 	// addresses. Empty uses defaultAllowedRedirectHosts.
 	AllowedRedirectHosts []string
+	// TrustForwarded tells the server to believe X-Forwarded-Proto and
+	// X-Forwarded-Host. It is off unless HANDCIUM_TRUST_FORWARDED=1, because
+	// anything that can send a header can otherwise choose the origin the
+	// server hands to clients.
+	TrustForwarded bool
 }
 
 func randomToken(nBytes int) (string, error) {
@@ -99,10 +106,13 @@ func validateHTTPConfig(hcfg HTTPConfig) (HTTPConfig, error) {
 	}
 	hcfg.StorePath = strings.TrimSpace(hcfg.StorePath)
 	hcfg.AllowedRedirectHosts = normalizeAllowedHosts(hcfg.AllowedRedirectHosts)
+	if envcompat.Get("TRUST_FORWARDED") == "1" {
+		hcfg.TrustForwarded = true
+	}
 	return hcfg, nil
 }
 
-func requestOrigin(r *http.Request, configured string) string {
+func requestOrigin(r *http.Request, configured string, trustForwarded bool) string {
 	if configured != "" {
 		return configured
 	}
@@ -110,12 +120,14 @@ func requestOrigin(r *http.Request, configured string) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	if xf := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); xf == "https" || xf == "http" {
-		scheme = xf
-	}
 	host := r.Host
-	if xh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xh != "" {
-		host = xh
+	if trustForwarded {
+		if xf := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); xf == "https" || xf == "http" {
+			scheme = xf
+		}
+		if xh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xh != "" {
+			host = xh
+		}
 	}
 	return scheme + "://" + host
 }
@@ -215,7 +227,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	})
 
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
-		origin := requestOrigin(r, hc.PublicURL)
+		origin := requestOrigin(r, hc.PublicURL, hc.TrustForwarded)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"resource":              origin + "/mcp",
 			"authorization_servers": []string{origin},
@@ -224,7 +236,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	})
 
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
-		origin := requestOrigin(r, hc.PublicURL)
+		origin := requestOrigin(r, hc.PublicURL, hc.TrustForwarded)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"issuer":                                origin,
 			"authorization_endpoint":                origin + "/oauth/authorize",
@@ -484,7 +496,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isAuthorized(r) {
-			origin := requestOrigin(r, hc.PublicURL)
+			origin := requestOrigin(r, hc.PublicURL, hc.TrustForwarded)
 			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource"`, origin))
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 			return

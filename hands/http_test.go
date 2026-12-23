@@ -771,3 +771,18 @@ func TestOAuthRequestBodiesCapped(t *testing.T) {
 		t.Fatalf("oversized token = %d, want error", resp2.StatusCode)
 	}
 }
+
+func TestRequestOriginIgnoresForwardedHeadersByDefault(t *testing.T) {
+	r := httptest.NewRequest("GET", "http://127.0.0.1:9888/mcp", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.Header.Set("X-Forwarded-Host", "attacker.example")
+	if got := requestOrigin(r, "", false); got != "http://127.0.0.1:9888" {
+		t.Fatalf("untrusted origin = %q, want the real host", got)
+	}
+	if got := requestOrigin(r, "", true); got != "https://attacker.example" {
+		t.Fatalf("trusted origin = %q, want the header to be honoured", got)
+	}
+	if got := requestOrigin(r, "https://fixed.example", true); got != "https://fixed.example" {
+		t.Fatalf("configured origin = %q, want the configured value", got)
+	}
+}
