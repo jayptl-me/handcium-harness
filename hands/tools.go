@@ -236,9 +236,14 @@ type job struct {
 	doneCh  chan struct{}
 }
 
+// maxFinishedJobs caps how many finished background jobs stay in memory
+// and on disk; the oldest finished job is evicted past this.
+const maxFinishedJobs = 50
+
 var jobs = struct {
 	sync.Mutex
-	m map[string]*job
+	m        map[string]*job
+	finished []string
 }{m: map[string]*job{}}
 
 // RunOnce runs argv (or a shell string) once; past timeoutS it becomes a
@@ -357,10 +362,33 @@ func registerJob(ctx context.Context, cmd *exec.Cmd, outPath string, out *os.Fil
 		j.done = &code
 		j.mu.Unlock()
 		out.Close()
+		finishJob(jobID, j)
 	}()
 	return map[string]any{
 		"ok": true, "job": jobID,
 		"note": fmt.Sprintf("still running after %ds, so it became a background job. Call job_output with job_id=%s to read it.", int(timeoutS), jobID),
+	}
+}
+
+func finishJob(jobID string, j *job) {
+	jobs.Lock()
+	defer jobs.Unlock()
+	jobs.finished = append(jobs.finished, jobID)
+	for len(jobs.finished) > maxFinishedJobs {
+		oldID := jobs.finished[0]
+		jobs.finished = jobs.finished[1:]
+		old := jobs.m[oldID]
+		if old == nil {
+			continue
+		}
+		delete(jobs.m, oldID)
+		old.mu.Lock()
+		p := old.path
+		old.path = ""
+		old.mu.Unlock()
+		if p != "" {
+			_ = os.Remove(p)
+		}
 	}
 }
 
@@ -371,7 +399,14 @@ func JobOutput(jobID string, tailLines int) map[string]any {
 	if j == nil {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown job %q (this process keeps jobs only in memory; a server restart loses them)", jobID)}
 	}
-	data, _ := os.ReadFile(j.path)
+	j.mu.Lock()
+	path := j.path
+	done := j.done
+	j.mu.Unlock()
+	var data []byte
+	if path != "" {
+		data, _ = os.ReadFile(path)
+	}
 	text := string(data)
 	lines := strings.Split(text, "\n")
 	if tailLines < 1 {
@@ -380,9 +415,6 @@ func JobOutput(jobID string, tailLines int) map[string]any {
 	if len(lines) > tailLines {
 		lines = lines[len(lines)-tailLines:]
 	}
-	j.mu.Lock()
-	done := j.done
-	j.mu.Unlock()
 	var exitCode any
 	if done != nil {
 		exitCode = *done
@@ -463,9 +495,13 @@ func Box(ctx context.Context, name, command, action string) map[string]any {
 		logLine(fmt.Sprintf("box %s refused reason=blocked", alias))
 		return map[string]any{"ok": false, "blocked": true, "box": alias, "error": "blocked: " + why}
 	}
-	logLine(fmt.Sprintf("box %s: %.120s", alias, command))
+	logLine(fmt.Sprintf("box %s: run", alias))
+	started := time.Now()
 	out := RunOnce(ctx, "ssh", CommandCapS, false,
 		[]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=8", alias, command})
+	ok, _ := out["ok"].(bool)
+	code, _ := out["exit_code"].(int)
+	logLine(fmt.Sprintf("box %s -> ok=%v exit=%d %.1fs", alias, ok, code, time.Since(started).Seconds()))
 	out["box"] = alias
 	out["command"] = command
 	return out
@@ -500,7 +536,7 @@ func AskT3(ctx context.Context, what, detail string) (map[string]any, error) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return nil, err
 	}
-	logLine("ask_t3: " + sysutil.TruncateRunes(text, 120))
+	logLine(fmt.Sprintf("ask_t3: recorded bytes=%d", len(data)))
 	return map[string]any{"ok": true, "request": record, "recorded": path,
 		"note": "T3 has this and the turn ends here. Its result arrives as the next message in this chat; carry on from it."}, nil
 }
@@ -825,7 +861,7 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 	if err := os.WriteFile(stepPath, data, 0o644); err != nil {
 		return map[string]any{"ok": false, "ran": false, "error": fmt.Sprintf("the step could not be recorded (%v)", err)}, nil
 	}
-	logLine("step_for_you: " + sysutil.TruncateRunes(command, 90))
+	logLine(fmt.Sprintf("step_for_you: recorded id=%s bytes=%d", ident, len(data)))
 	phone := map[string]any{"sent": false}
 	func() {
 		defer func() { _ = recover() }()

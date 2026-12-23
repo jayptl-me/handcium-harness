@@ -449,7 +449,7 @@ func AddRelatedFolder(ctx context.Context, path, why string) map[string]any {
 	if err := saveRelated(session, root, folders); err != nil {
 		return fail(fmt.Sprintf("could not save related folders: %v", err))
 	}
-	logLine("related: +" + full)
+	logLine(fmt.Sprintf("related: added folders=%d", len(folders)))
 	return map[string]any{"ok": true, "path": full, "why": sysutil.TruncateRunes(why, 200), "folders": folders, "read_only": true}
 }
 
@@ -488,7 +488,7 @@ func DropRelatedFolder(ctx context.Context, path string) map[string]any {
 	if err := saveRelated(ctxSession(ctx), root, kept); err != nil {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("could not save related folders: %v", err)}
 	}
-	logLine("related: -" + full)
+	logLine(fmt.Sprintf("related: dropped folders=%d", len(kept)))
 	return map[string]any{"ok": true, "path": full, "folders": kept}
 }
 

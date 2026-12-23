@@ -3,6 +3,7 @@ package hands
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1153,6 +1154,156 @@ func TestRunOnceLogPermissions(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("command log perm = %o, want 0600", perm)
+	}
+}
+
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	done := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	return func() string {
+		os.Stderr = old
+		_ = w.Close()
+		s := <-done
+		_ = r.Close()
+		return s
+	}
+}
+
+func TestLogsNeverContainUserText(t *testing.T) {
+	ctx, _ := testCtx(t)
+	secret := "sk-live-SUPERSECRET-0123456789"
+	base := t.TempDir()
+	related := filepath.Join(base, secret)
+	if err := os.Mkdir(related, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureStderr(t)
+	if res, err := AskT3(ctx, "copy "+secret, "detail "+secret); err != nil || res["ok"] != true {
+		t.Fatalf("ask = %v err %v", res, err)
+	}
+	if res, err := StepForYou(ctx, "echo "+secret, "", "see "+secret, "why "+secret); err != nil || res["ok"] != true {
+		t.Fatalf("step = %v err %v", res, err)
+	}
+	if res := AddRelatedFolder(ctx, related, "why "+secret); res["ok"] != true {
+		t.Fatalf("add related = %v", res)
+	}
+	if res := DropRelatedFolder(ctx, related); res["ok"] != true {
+		t.Fatalf("drop related = %v", res)
+	}
+	out := logs()
+	if strings.Contains(out, secret) || strings.Contains(out, "SUPERSECRET") {
+		t.Fatalf("secret leaked into log:\n%s", out)
+	}
+	for _, want := range []string{"ask_t3: recorded", "step_for_you: recorded", "related: added", "related: dropped"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
+	ctx, _ := testCtx(t)
+	jobs.Lock()
+	jobs.m = map[string]*job{}
+	jobs.finished = nil
+	jobs.Unlock()
+	t.Cleanup(func() {
+		jobs.Lock()
+		jobs.m = map[string]*job{}
+		jobs.finished = nil
+		jobs.Unlock()
+	})
+
+	const n = maxFinishedJobs + 1
+	ids := make([]string, 0, n)
+	paths := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		res := RunOnce(ctx, "sleep 0.05", 0.005, true, nil)
+		id, _ := res["job"].(string)
+		if id == "" {
+			t.Fatalf("job %d = %v", i, res)
+		}
+		jobs.Lock()
+		j := jobs.m[id]
+		jobs.Unlock()
+		if j == nil {
+			t.Fatalf("job %s not tracked", id)
+		}
+		ids = append(ids, id)
+		paths = append(paths, j.path)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		jobs.Lock()
+		_, stillThere := jobs.m[ids[0]]
+		tracked := len(jobs.m)
+		last := jobs.m[ids[n-1]]
+		jobs.Unlock()
+		lastDone := false
+		if last != nil {
+			last.mu.Lock()
+			lastDone = last.done != nil
+			last.mu.Unlock()
+		}
+		if !stillThere && tracked == maxFinishedJobs && lastDone {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	jobs.Lock()
+	_, stillThere := jobs.m[ids[0]]
+	tracked := len(jobs.m)
+	jobs.Unlock()
+	if stillThere {
+		t.Fatalf("oldest job %s was not evicted", ids[0])
+	}
+	if tracked != maxFinishedJobs {
+		t.Fatalf("tracked jobs = %d, want %d", tracked, maxFinishedJobs)
+	}
+	if _, err := os.Stat(paths[0]); !os.IsNotExist(err) {
+		t.Fatalf("evicted job output still on disk: %v", err)
+	}
+	out := JobOutput(ids[n-1], 10)
+	if out["running"] != false {
+		t.Fatalf("newest job still running: %v", out)
+	}
+
+	// Reading a finished job must not destroy its output: an agent often looks
+	// twice, or asks for more lines the second time. Use a job that prints.
+	printed := RunOnce(ctx, "printf 'one\\ntwo\\nthree\\n'; sleep 0.2", 0.005, true, nil)
+	printID, _ := printed["job"].(string)
+	if printID == "" {
+		t.Fatalf("printed job = %v", printed)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if JobOutput(printID, 10)["running"] == false {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	first := JobOutput(printID, 2)
+	second := JobOutput(printID, 2)
+	if first["output"] == "" {
+		t.Fatalf("first read of a printed job came back empty")
+	}
+	if first["output"] != second["output"] {
+		t.Fatalf("second read differs:\nfirst=%q\nsecond=%q", first["output"], second["output"])
+	}
+	more := JobOutput(printID, 50)
+	text, _ := more["output"].(string)
+	if !strings.Contains(text, "one") || !strings.Contains(text, "three") {
+		t.Fatalf("asking for more lines after a short read lost the start: %q", text)
 	}
 }
 
