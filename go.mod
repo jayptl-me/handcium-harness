@@ -3,7 +3,7 @@ module github.com/jayptl-me/handcium-harness
 go 1.27.5
 
 require (
-	github.com/chromedp/cdproto v0.161.4
+	github.com/chromedp/cdproto v0.162.4
 	github.com/chromedp/chromedp v0.24.8
 	github.com/go-rod/rod v0.116.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
