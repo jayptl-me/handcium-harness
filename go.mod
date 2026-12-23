@@ -1,17 +1,17 @@
 module github.com/jayptl-me/handcium-harness
 
-go 1.27.3
+go 1.27.5
 
 require (
+	github.com/chromedp/cdproto v0.161.4
 	github.com/chromedp/chromedp v0.24.8
 	github.com/go-rod/rod v0.116.2
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/mxschmitt/playwright-go v0.6401.0
 	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
-	github.com/chromedp/cdproto v0.161.4 // indirect
 	github.com/deckarep/golang-set/v2 v2.8.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
 	github.com/go-stack/stack v1.8.1 // indirect

@@ -13,7 +13,7 @@ import (
 )
 
 func TestProtectedPathsAcrossTools(t *testing.T) {
-	base := t.TempDir()
+	base := realTempDir(t)
 	home := filepath.Join(base, "home")
 	proj := filepath.Join(home, "proj")
 	other := filepath.Join(home, "other")
@@ -147,8 +147,18 @@ func TestProtectedPathsAcrossTools(t *testing.T) {
 	if _, err := WriteFile(ctx, filepath.Join(home, "Extra-Secret.txt"), "x"); err == nil {
 		t.Fatal("mixed-case protected write must fail")
 	}
-	if _, err := os.Stat(filepath.Join(home, "Extra-Secret.txt")); !os.IsNotExist(err) {
-		t.Fatalf("mixed-case protected write created a file (err=%v)", err)
+	// On a Mac both spellings are one file, so look at the names and the contents.
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == "Extra-Secret.txt" {
+			t.Fatal("mixed-case protected write created a file")
+		}
+	}
+	if got, err := os.ReadFile(extra); err != nil || string(got) == "x" {
+		t.Fatalf("mixed-case write changed the protected file: %q, %v", got, err)
 	}
 	if res := AddRelatedFolder(ctx, filepath.Join(home, ".config", "TUNNEL-CLIENT"), "x"); res["ok"] != false {
 		t.Fatalf("related folder inside protected path = %v, want refused", res)
@@ -228,7 +238,7 @@ func TestAllowedRootsEnvAndRelativeCWD(t *testing.T) {
 
 func TestWorkModeGateAndSandboxProfile(t *testing.T) {
 	ctx, _ := testCtx(t)
-	home := t.TempDir()
+	home := realTempDir(t)
 	t.Setenv("HOME", home)
 	allowPath := filepath.Join(home, "custom-allow.json")
 	t.Setenv("HANDCIUM_ALLOW_PATH", allowPath)
@@ -533,4 +543,15 @@ func TestToolAnnotationsHiddenAndConditionalTools(t *testing.T) {
 	if wiredNames["ask_t3"] {
 		t.Fatal("ask_t3 is not wired and must stay hidden")
 	}
+}
+
+// realTempDir is t.TempDir without links or short names. macOS and Windows hand
+// out a second name for the same folder, and the code under test returns the real one.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

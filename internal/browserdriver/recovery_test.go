@@ -117,6 +117,13 @@ func unit8ProfilePIDs(profile string) []unit8Pid {
 
 func unit8MainPID(t *testing.T, profile string) int {
 	t.Helper()
+	// Some systems start the browser through a script with the same arguments, so
+	// trust the number the browser wrote into its own lock.
+	if target, err := os.Readlink(filepath.Join(profile, "SingletonLock")); err == nil {
+		if pid, err := strconv.Atoi(target[strings.LastIndex(target, "-")+1:]); err == nil && pidAlive(pid) {
+			return pid
+		}
+	}
 	for _, p := range unit8ProfilePIDs(profile) {
 		if p.typ == "" {
 			return p.pid
