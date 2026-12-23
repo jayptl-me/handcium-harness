@@ -8,14 +8,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,62 +25,28 @@ import (
 const (
 	minHTTPTokenLen = 16
 	oauthCodeTTL    = 5 * time.Minute
-	oauthTokenTTL   = 24 * time.Hour
 	maxOAuthBody    = 16 << 10
+	maxMCPBody      = 1 << 20
 )
+
+var defaultAllowedRedirectHosts = []string{
+	"claude.ai",
+	"claude.com",
+	"chat.mistral.ai",
+	"chatgpt.com",
+}
 
 // HTTPConfig configures the optional Streamable HTTP transport for hands.
 type HTTPConfig struct {
 	Addr      string // loopback listen address, e.g. 127.0.0.1:9888
-	Token     string // static Bearer token & owner passphrase for OAuth consent
+	Token     string // owner passphrase for the OAuth approval page only
 	PublicURL string // optional external HTTPS origin (e.g. Tailscale Funnel URL)
-}
-
-type oauthClient struct {
-	ID           string
-	RedirectURIs []string
-}
-
-type oauthAuthCode struct {
-	ClientID            string
-	RedirectURI         string
-	CodeChallenge       string
-	CodeChallengeMethod string
-	ExpiresAt           time.Time
-}
-
-type oauthStore struct {
-	mu      sync.Mutex
-	clients map[string]oauthClient
-	codes   map[string]oauthAuthCode
-	tokens  map[string]time.Time
-}
-
-func newOAuthStore() *oauthStore {
-	return &oauthStore{
-		clients: make(map[string]oauthClient),
-		codes:   make(map[string]oauthAuthCode),
-		tokens:  make(map[string]time.Time),
-	}
-}
-
-func (s *oauthStore) validToken(tok string) bool {
-	if tok == "" {
-		return false
-	}
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, exp := range s.tokens {
-		if now.After(exp) {
-			delete(s.tokens, k)
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(k), []byte(tok)) == 1 {
-			return true
-		}
-	}
-	return false
+	// StorePath is the JSON file holding registered OAuth clients and hashed
+	// logins. Empty uses ~/.local/state/handcium-hands/oauth.json.
+	StorePath string
+	// AllowedRedirectHosts is the exact HTTPS host allowlist for OAuth return
+	// addresses. Empty uses claude.ai, claude.com, chat.mistral.ai, chatgpt.com.
+	AllowedRedirectHosts []string
 }
 
 func randomToken(nBytes int) (string, error) {
@@ -99,6 +66,20 @@ func ReadTokenFile(path string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+func normalizeAllowedHosts(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, h := range in {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h != "" {
+			out = append(out, h)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, defaultAllowedRedirectHosts...)
+	}
+	return out
+}
+
 func validateHTTPConfig(hcfg HTTPConfig) (HTTPConfig, error) {
 	hcfg.Addr = strings.TrimSpace(hcfg.Addr)
 	if hcfg.Addr == "" {
@@ -115,6 +96,8 @@ func validateHTTPConfig(hcfg HTTPConfig) (HTTPConfig, error) {
 			return HTTPConfig{}, fmt.Errorf("invalid --public-url %q", hcfg.PublicURL)
 		}
 	}
+	hcfg.StorePath = strings.TrimSpace(hcfg.StorePath)
+	hcfg.AllowedRedirectHosts = normalizeAllowedHosts(hcfg.AllowedRedirectHosts)
 	return hcfg, nil
 }
 
@@ -136,17 +119,22 @@ func requestOrigin(r *http.Request, configured string) string {
 	return scheme + "://" + host
 }
 
-func validRedirectURI(raw string) bool {
+func validRedirectURI(raw string, allowedHosts []string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return false
 	}
-	if u.Scheme == "https" {
-		return true
+	if u.Port() != "" {
+		return false
 	}
-	if u.Scheme == "http" {
-		h := strings.ToLower(u.Hostname())
-		return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return false
+	}
+	for _, h := range allowedHosts {
+		if host == strings.ToLower(strings.TrimSpace(h)) {
+			return true
+		}
 	}
 	return false
 }
@@ -164,6 +152,32 @@ func bearerFromHeader(r *http.Request) string {
 	return strings.TrimSpace(auth[7:])
 }
 
+func isBodyTooLarge(err error) bool {
+	var maxErr *http.MaxBytesError
+	return errors.As(err, &maxErr)
+}
+
+func writeOAuthError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, status, map[string]any{"error": code})
+}
+
+func writeTokenResponse(w http.ResponseWriter, accessToken, refreshToken, scope string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	resp := map[string]any{
+		"access_token":  accessToken,
+		"token_type":    "Bearer",
+		"expires_in":    int(oauthAccessTTL.Seconds()),
+		"refresh_token": refreshToken,
+	}
+	if scope != "" {
+		resp["scope"] = scope
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // NewHTTPHandler builds an authenticated Streamable HTTP handler for the bound
 // hands MCP server, plus minimal RFC 9728 / 8414 / 7591 OAuth 2.1 (PKCE S256)
 // endpoints so web chats like Claude.ai and Mistral Le Chat can connect with
@@ -177,7 +191,8 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := newOAuthStore()
+	store := newOAuthStore(hc.StorePath)
+	registerOAuthStore(store)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return srv
 	}, &mcp.StreamableHTTPOptions{
@@ -190,13 +205,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 
 	isAuthorized := func(r *http.Request) bool {
 		tok := bearerFromHeader(r)
-		if tok == "" {
-			return false
-		}
-		if subtle.ConstantTimeCompare([]byte(tok), []byte(hc.Token)) == 1 {
-			return true
-		}
-		return store.validToken(tok)
+		return store.validToken(tok, time.Now())
 	}
 
 	mux := http.NewServeMux()
@@ -209,6 +218,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"resource":              origin + "/mcp",
 			"authorization_servers": []string{origin},
+			"scopes_supported":      []string{"offline_access"},
 		})
 	})
 
@@ -220,115 +230,191 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 			"token_endpoint":                        origin + "/oauth/token",
 			"registration_endpoint":                 origin + "/oauth/register",
 			"response_types_supported":              []string{"code"},
-			"grant_types_supported":                 []string{"authorization_code"},
+			"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+			"scopes_supported":                      []string{"offline_access"},
 			"code_challenge_methods_supported":      []string{"S256"},
 			"token_endpoint_auth_methods_supported": []string{"none"},
 		})
 	})
 
 	mux.HandleFunc("POST /oauth/register", func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxOAuthBody))
+		r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBody)
+		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+			if isBodyTooLarge(err) {
+				writeOAuthError(w, http.StatusRequestEntityTooLarge, "invalid_request")
+			} else {
+				writeOAuthError(w, http.StatusBadRequest, "invalid_request")
+			}
 			return
 		}
 		var req struct {
 			RedirectURIs []string `json:"redirect_uris"`
+			ClientName   string   `json:"client_name"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil || len(req.RedirectURIs) == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_redirect_uri"})
+			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri")
 			return
 		}
 		for _, u := range req.RedirectURIs {
-			if !validRedirectURI(u) {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_redirect_uri"})
+			if !validRedirectURI(u, hc.AllowedRedirectHosts) {
+				writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri")
 				return
 			}
 		}
-		cid, err := randomToken(16)
+		client, err := store.registerClient(req.ClientName, req.RedirectURIs, time.Now())
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "server_error"})
+			if errors.Is(err, errClientLimit) {
+				writeOAuthError(w, http.StatusTooManyRequests, "too_many_clients")
+			} else {
+				writeOAuthError(w, http.StatusInternalServerError, "server_error")
+			}
 			return
 		}
-		store.mu.Lock()
-		store.clients[cid] = oauthClient{ID: cid, RedirectURIs: req.RedirectURIs}
-		store.mu.Unlock()
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"client_id":                  cid,
-			"redirect_uris":              req.RedirectURIs,
-			"grant_types":                []string{"authorization_code"},
+		resp := map[string]any{
+			"client_id":                  client.ID,
+			"redirect_uris":              client.RedirectURIs,
+			"grant_types":                []string{"authorization_code", "refresh_token"},
 			"response_types":             []string{"code"},
 			"token_endpoint_auth_method": "none",
-		})
+		}
+		if client.Name != "" {
+			resp["client_name"] = client.Name
+		}
+		writeJSON(w, http.StatusCreated, resp)
 	})
 
 	mux.HandleFunc("GET /oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		if store.approvalLocked(now) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(approvalLockDuration.Seconds())))
+			http.Error(w, "approval temporarily locked", http.StatusTooManyRequests)
+			return
+		}
 		q := r.URL.Query()
 		clientID := q.Get("client_id")
 		redirectURI := q.Get("redirect_uri")
-		if q.Get("response_type") != "code" || !validRedirectURI(redirectURI) || !clientAllowsRedirect(store, clientID, redirectURI) {
+		challenge := q.Get("code_challenge")
+		if q.Get("response_type") != "code" ||
+			!validRedirectURI(redirectURI, hc.AllowedRedirectHosts) ||
+			!store.clientAllowsRedirect(clientID, redirectURI) ||
+			challenge == "" ||
+			q.Get("code_challenge_method") != "S256" {
 			http.Error(w, "invalid authorization request", http.StatusBadRequest)
 			return
 		}
+		client, _ := store.getClient(clientID)
+		csrf, err := randomToken(24)
+		if err != nil {
+			http.Error(w, "server error", http.StatusInternalServerError)
+			return
+		}
+		store.addCSRF(csrf, now.Add(oauthCSRFTTL))
+
+		clientLabel := client.ID
+		if client.Name != "" {
+			clientLabel = client.Name + " (" + client.ID + ")"
+		}
+		redirectURL, _ := url.Parse(redirectURI)
+		returnHost := redirectURL.Host
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		_, _ = fmt.Fprintf(w, `<!doctype html><html><body style="font-family:system-ui;max-width:420px;margin:48px auto;padding:0 16px">
 <h2>Authorize Handcium Hands</h2>
+<p>Client: <strong>%s</strong></p>
+<p>Return host: <strong>%s</strong></p>
 <p>Enter your Handcium HTTP token to grant this client access to the session-bound MCP tools.</p>
 <form method="POST" action="/oauth/authorize">
+<input type="hidden" name="csrf" value="%s">
 <input type="hidden" name="client_id" value="%s">
 <input type="hidden" name="redirect_uri" value="%s">
 <input type="hidden" name="state" value="%s">
 <input type="hidden" name="code_challenge" value="%s">
 <input type="hidden" name="code_challenge_method" value="%s">
+<input type="hidden" name="scope" value="%s">
 <input type="password" name="token" placeholder="Handcium HTTP token" required style="width:100%%;padding:10px;margin:8px 0;box-sizing:border-box">
 <button type="submit" style="padding:10px 18px">Authorize</button>
 </form></body></html>`,
+			html.EscapeString(clientLabel),
+			html.EscapeString(returnHost),
+			html.EscapeString(csrf),
 			html.EscapeString(clientID),
 			html.EscapeString(redirectURI),
 			html.EscapeString(q.Get("state")),
-			html.EscapeString(q.Get("code_challenge")),
+			html.EscapeString(challenge),
 			html.EscapeString(q.Get("code_challenge_method")),
+			html.EscapeString(q.Get("scope")),
 		)
 	})
 
 	mux.HandleFunc("POST /oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBody)
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "invalid form", http.StatusBadRequest)
+			if isBodyTooLarge(err) {
+				http.Error(w, "form too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid form", http.StatusBadRequest)
+			}
+			return
+		}
+		now := time.Now()
+		if store.approvalLocked(now) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(approvalLockDuration.Seconds())))
+			http.Error(w, "approval temporarily locked", http.StatusTooManyRequests)
+			return
+		}
+		csrf := r.FormValue("csrf")
+		if !store.consumeCSRF(csrf, now) {
+			http.Error(w, "invalid or expired CSRF token", http.StatusForbidden)
 			return
 		}
 		clientID := r.FormValue("client_id")
 		redirectURI := r.FormValue("redirect_uri")
-		if !validRedirectURI(redirectURI) || !clientAllowsRedirect(store, clientID, redirectURI) {
+		challenge := r.FormValue("code_challenge")
+		challengeMethod := r.FormValue("code_challenge_method")
+		if !validRedirectURI(redirectURI, hc.AllowedRedirectHosts) ||
+			!store.clientAllowsRedirect(clientID, redirectURI) ||
+			challenge == "" ||
+			challengeMethod != "S256" {
 			http.Error(w, "invalid redirect_uri or client_id", http.StatusBadRequest)
 			return
 		}
+		client, _ := store.getClient(clientID)
+		redirectURL, _ := url.Parse(redirectURI)
+		returnHost := redirectURL.Host
 		provided := strings.TrimSpace(r.FormValue("token"))
 		if subtle.ConstantTimeCompare([]byte(provided), []byte(hc.Token)) != 1 {
+			locked := store.recordApprovalFailure(now)
+			logLine(fmt.Sprintf("oauth approval failed: invalid passphrase client=%q id=%s host=%s", client.Name, clientID, returnHost))
+			if locked {
+				logLine(fmt.Sprintf("oauth approval locked for %s after %d failed attempts", approvalLockDuration, maxFailedApprovals))
+				w.Header().Set("Retry-After", strconv.Itoa(int(approvalLockDuration.Seconds())))
+				http.Error(w, "too many failed attempts", http.StatusTooManyRequests)
+				return
+			}
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 			return
 		}
-		challengeMethod := r.FormValue("code_challenge_method")
-		challenge := r.FormValue("code_challenge")
-		if challenge != "" && challengeMethod != "S256" {
-			http.Error(w, "unsupported code_challenge_method", http.StatusBadRequest)
-			return
-		}
+		store.clearApprovalFailures()
+		store.markClientUsed(clientID, now)
 		code, err := randomToken(24)
 		if err != nil {
 			http.Error(w, "server error", http.StatusInternalServerError)
 			return
 		}
-		store.mu.Lock()
-		store.codes[code] = oauthAuthCode{
+		store.addAuthCode(code, oauthAuthCode{
 			ClientID:            clientID,
+			ClientName:          client.Name,
 			RedirectURI:         redirectURI,
 			CodeChallenge:       challenge,
 			CodeChallengeMethod: challengeMethod,
-			ExpiresAt:           time.Now().Add(oauthCodeTTL),
-		}
-		store.mu.Unlock()
+			Scope:               r.FormValue("scope"),
+			ExpiresAt:           now.Add(oauthCodeTTL),
+		})
+		logLine(fmt.Sprintf("oauth approved client=%q id=%s host=%s", client.Name, clientID, returnHost))
 		u, _ := url.Parse(redirectURI)
 		qv := u.Query()
 		qv.Set("code", code)
@@ -342,46 +428,57 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	mux.HandleFunc("POST /oauth/token", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBody)
 		if err := r.ParseForm(); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+			if isBodyTooLarge(err) {
+				writeOAuthError(w, http.StatusRequestEntityTooLarge, "invalid_request")
+			} else {
+				writeOAuthError(w, http.StatusBadRequest, "invalid_request")
+			}
 			return
 		}
-		if r.FormValue("grant_type") != "authorization_code" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
+		now := time.Now()
+		switch r.FormValue("grant_type") {
+		case "authorization_code":
+			code := r.FormValue("code")
+			clientID := r.FormValue("client_id")
+			redirectURI := r.FormValue("redirect_uri")
+			verifier := r.FormValue("code_verifier")
+			entry, ok := store.takeAuthCode(code, now)
+			if !ok || entry.ClientID != clientID || entry.RedirectURI != redirectURI {
+				writeOAuthError(w, http.StatusBadRequest, "invalid_grant")
+				return
+			}
+			if entry.CodeChallenge == "" ||
+				entry.CodeChallengeMethod != "S256" ||
+				verifier == "" ||
+				!constantTimeEqual(pkceS256(verifier), entry.CodeChallenge) {
+				writeOAuthError(w, http.StatusBadRequest, "invalid_grant")
+				return
+			}
+			accessToken, refreshToken, err := store.issueLogin(entry.ClientID, entry.RedirectURI, now)
+			if err != nil {
+				writeOAuthError(w, http.StatusInternalServerError, "server_error")
+				return
+			}
+			writeTokenResponse(w, accessToken, refreshToken, entry.Scope)
+			return
+		case "refresh_token":
+			refreshToken := r.FormValue("refresh_token")
+			clientID := r.FormValue("client_id")
+			accessToken, newRefresh, err := store.rotateRefresh(refreshToken, clientID, now)
+			if err != nil {
+				if errors.Is(err, errRefreshReuse) || errors.Is(err, errInvalidGrant) {
+					writeOAuthError(w, http.StatusBadRequest, "invalid_grant")
+				} else {
+					writeOAuthError(w, http.StatusInternalServerError, "server_error")
+				}
+				return
+			}
+			writeTokenResponse(w, accessToken, newRefresh, r.FormValue("scope"))
+			return
+		default:
+			writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type")
 			return
 		}
-		code := r.FormValue("code")
-		clientID := r.FormValue("client_id")
-		redirectURI := r.FormValue("redirect_uri")
-		verifier := r.FormValue("code_verifier")
-
-		store.mu.Lock()
-		entry, ok := store.codes[code]
-		if ok {
-			delete(store.codes, code)
-		}
-		store.mu.Unlock()
-		if !ok || time.Now().After(entry.ExpiresAt) || entry.ClientID != clientID || entry.RedirectURI != redirectURI {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
-			return
-		}
-		if entry.CodeChallenge != "" && pkceS256(verifier) != entry.CodeChallenge {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
-			return
-		}
-		accessToken, err := randomToken(32)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "server_error"})
-			return
-		}
-		store.mu.Lock()
-		store.tokens[accessToken] = time.Now().Add(oauthTokenTTL)
-		store.mu.Unlock()
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{
-			"access_token": accessToken,
-			"token_type":   "Bearer",
-			"expires_in":   int(oauthTokenTTL.Seconds()),
-		})
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -391,29 +488,12 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxMCPBody)
 		mcpHandler.ServeHTTP(w, r)
 	})
 	mux.Handle("/mcp", protected)
 	mux.Handle("/mcp/", protected)
 	return mux, nil
-}
-
-func clientAllowsRedirect(store *oauthStore, clientID, redirectURI string) bool {
-	if clientID == "" {
-		return false
-	}
-	store.mu.Lock()
-	c, ok := store.clients[clientID]
-	store.mu.Unlock()
-	if !ok {
-		return false
-	}
-	for _, u := range c.RedirectURIs {
-		if u == redirectURI {
-			return true
-		}
-	}
-	return false
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
