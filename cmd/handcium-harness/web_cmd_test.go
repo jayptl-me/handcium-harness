@@ -591,3 +591,49 @@ func TestWebSessionsMatchTheRealTunnels(t *testing.T) {
 		}
 	}
 }
+
+func TestWebOffCancelsStoredLogins(t *testing.T) {
+	f := newWebFixture(t)
+	store := filepath.Join(t.TempDir(), "oauth.json")
+	t.Setenv("HANDCIUM_OAUTH_STORE", store)
+	f.writeAllPlists()
+	if code, out, errOut := f.run("web", "on", "--hours", "1"); code != 0 {
+		t.Fatalf("on = %d stdout=%q stderr=%q", code, out, errOut)
+	}
+
+	now := time.Now().UTC()
+	fixture := fmt.Sprintf(`{"version":1,"clients":[],"logins":[{"id":"lg-test","client_id":"cl",`+
+		`"access_token_hash":"aa","access_expires_at":%q,`+
+		`"refresh_token_hash":"bb","refresh_expires_at":%q,`+
+		`"created_at":%q,"last_used_at":%q}]}`,
+		now.Add(time.Hour).Format(time.RFC3339Nano),
+		now.Add(24*time.Hour).Format(time.RFC3339Nano),
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := f.run("web", "off")
+	if code != 0 {
+		t.Fatalf("off = %d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, "cancelled 1 stored login") {
+		t.Fatalf("off stdout %q should say it cancelled the stored login", out)
+	}
+	data, err := os.ReadFile(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Logins []json.RawMessage `json:"logins"`
+	}
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatalf("store after off does not parse: %v", err)
+	}
+	if len(st.Logins) != 0 {
+		t.Fatalf("logins after off = %d, want 0", len(st.Logins))
+	}
+}

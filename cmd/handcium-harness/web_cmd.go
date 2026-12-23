@@ -352,6 +352,20 @@ func performWebOff(ctx context.Context, printDetails bool) {
 			}
 		}
 	}
+	// Turning the door off has to cancel the logins it granted as well: an
+	// approval that outlives the door lets a client back in the next time it
+	// opens, without the passphrase.
+	cancelled, revokeErr := revokeDoorLogins()
+	if printDetails {
+		switch {
+		case revokeErr != nil:
+			fmt.Printf("stored logins left in place: %v\n", revokeErr)
+		case cancelled > 0:
+			fmt.Printf("cancelled %d stored login(s); each client reconnects next time\n", cancelled)
+		default:
+			fmt.Println("no stored logins to cancel")
+		}
+	}
 	if printDetails {
 		if hadTimer {
 			fmt.Printf("stopped timer (pid %d)\n", stoppedTimerPID)
@@ -360,6 +374,24 @@ func performWebOff(ctx context.Context, printDetails bool) {
 		}
 	}
 	_ = os.Remove(filepath.Join(dir, "state.json"))
+}
+
+// revokeDoorLogins cancels every stored OAuth login the door handed out, so
+// "off" means off. The client registrations stay, so reconnecting is one click;
+// the tokens themselves are gone.
+func revokeDoorLogins() (int, error) {
+	logins, err := hands.ListLogins()
+	if err != nil {
+		return 0, err
+	}
+	var cancelled int
+	for _, l := range logins {
+		if err := hands.RevokeLogin(l.ID); err != nil {
+			return cancelled, err
+		}
+		cancelled++
+	}
+	return cancelled, nil
 }
 
 func webDoorSessions(dir string) []string {
