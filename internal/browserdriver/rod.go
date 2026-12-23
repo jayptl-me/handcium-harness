@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -353,7 +352,7 @@ func (r *Rod) waitExitLocked(pid int, budget time.Duration) {
 	}
 	deadline := time.Now().Add(budget)
 	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); err != nil {
+		if !processExists(pid) {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)

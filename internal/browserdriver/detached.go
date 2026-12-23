@@ -13,11 +13,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
+	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
@@ -78,7 +78,7 @@ func (r *Rod) ControlURL() string   { r.mu.Lock(); defer r.mu.Unlock(); return r
 func (r *Rod) DetachedPID() int     { r.mu.Lock(); defer r.mu.Unlock(); return r.detachedPID }
 
 func pidAlive(pid int) bool {
-	if pid <= 0 || syscall.Kill(pid, 0) != nil {
+	if pid <= 0 || !processExists(pid) {
 		return false
 	}
 	// A zombie has terminated (port freed, browser gone) but kill(pid, 0)
@@ -405,7 +405,7 @@ func execDetachedChromium(bin, profile string, port int, headed bool) (pid int, 
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout = logF
 	cmd.Stderr = logF
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	sysutil.DetachProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return 0, "", fmt.Errorf("browserdriver: detached exec: %w", err)
 	}
@@ -604,11 +604,11 @@ func (r *Rod) Shutdown() error {
 	if st.PID > 0 {
 		r.waitExitLocked(st.PID, 5*time.Second)
 		if pidAlive(st.PID) {
-			_ = syscall.Kill(st.PID, syscall.SIGTERM)
+			stopProcess(st.PID, false)
 			r.waitExitLocked(st.PID, 2*time.Second)
 		}
 		if pidAlive(st.PID) {
-			_ = syscall.Kill(st.PID, syscall.SIGKILL)
+			stopProcess(st.PID, true)
 			r.waitExitLocked(st.PID, 2*time.Second)
 		}
 	}
