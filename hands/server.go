@@ -181,6 +181,7 @@ func Serve(ctx context.Context, cfg ServerConfig) error {
 	if err != nil {
 		return err
 	}
+	defer StopRunning()
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
 

@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -97,13 +99,57 @@ func IsProtectedPath(path string) bool {
 	if target == "" {
 		return false
 	}
-	for _, p := range protectedPaths() {
+	return coveredBy(protectedPaths(), path)
+}
+
+// coveredBy says whether path is one of the bases or inside one. It compares
+// names without case, then compares the files themselves, because macOS shows
+// one file under several names (/System/Volumes/Data/..., /.vol/..., hard links).
+func coveredBy(bases []string, path string) bool {
+	real := canonicalPath(path)
+	target := strings.ToLower(real)
+	stats := []os.FileInfo{}
+	for _, p := range bases {
 		base := strings.ToLower(p)
 		if target == base || isWithin(base, target) {
 			return true
 		}
+		if st, err := os.Stat(p); err == nil {
+			stats = append(stats, st)
+		}
 	}
-	return false
+	for dir := real; ; dir = filepath.Dir(dir) {
+		if st, err := os.Stat(dir); err == nil {
+			for _, b := range stats {
+				if os.SameFile(st, b) {
+					return true
+				}
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
+// writeProtectedPaths may be read but never changed from a web door: the
+// folder macOS starts programs from at login, and this program itself.
+func writeProtectedPaths() []string {
+	out := []string{canonicalPath(filepath.Join(homeDir(), "Library", "LaunchAgents"))}
+	if exe, err := os.Executable(); err == nil {
+		out = append(out, canonicalPath(exe))
+	}
+	return out
+}
+
+func checkWritable(path, full string) error {
+	if isGitInternalPath(path) || isGitInternalPath(full) {
+		return &GitWriteError{Path: full}
+	}
+	if coveredBy(writeProtectedPaths(), full) {
+		return &ProtectedPathError{Path: full}
+	}
+	return nil
 }
 
 // AllowedRoots is the colon-separated HANDCIUM_ROOTS entries when set, or
@@ -204,8 +250,8 @@ func sandboxQuote(s string) string {
 }
 
 // SandboxProfile is the macOS sandbox-exec profile for work mode: allow by
-// default, deny reading and writing every protected path, and deny writing
-// the user's LaunchAgents folder.
+// default, deny reading and writing every protected path, deny changing the
+// LaunchAgents folder and this program, and deny sudo and launchctl.
 func SandboxProfile() string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n")
@@ -219,11 +265,30 @@ func SandboxProfile() string {
 		}
 		b.WriteString(")\n")
 	}
-	launchAgents := canonicalPath(filepath.Join(homeDir(), "Library", "LaunchAgents"))
+	readOnly := writeProtectedPaths()
 	b.WriteString("(deny file-write*\n")
-	fmt.Fprintf(&b, "  (subpath %s)\n", sandboxQuote(launchAgents))
-	fmt.Fprintf(&b, "  (literal %s)\n", sandboxQuote(launchAgents))
+	for _, p := range readOnly {
+		fmt.Fprintf(&b, "  (subpath %s)\n", sandboxQuote(p))
+	}
 	b.WriteString(")\n")
+	// Moving a parent folder would give the files above a new, open path.
+	parents := map[string]bool{}
+	for _, p := range append(prot, readOnly...) {
+		for d := filepath.Dir(p); d != filepath.Dir(d); d = filepath.Dir(d) {
+			parents[d] = true
+		}
+	}
+	names := make([]string, 0, len(parents))
+	for d := range parents {
+		names = append(names, d)
+	}
+	sort.Strings(names)
+	b.WriteString("(deny file-write-unlink\n")
+	for _, d := range names {
+		fmt.Fprintf(&b, "  (literal %s)\n", sandboxQuote(d))
+	}
+	b.WriteString(")\n")
+	b.WriteString("(deny process-exec (literal \"/usr/bin/sudo\") (literal \"/bin/launchctl\"))\n")
 	return b.String()
 }
 
@@ -377,4 +442,30 @@ func workGate(ctx context.Context, command string) string {
 		}
 	}
 	return ""
+}
+
+// running holds every command a door started, so closing the door ends them.
+var running = struct {
+	sync.Mutex
+	m map[*exec.Cmd]bool
+}{m: map[*exec.Cmd]bool{}}
+
+func trackRunning(cmd *exec.Cmd, on bool) {
+	running.Lock()
+	defer running.Unlock()
+	if on {
+		running.m[cmd] = true
+	} else {
+		delete(running.m, cmd)
+	}
+}
+
+// StopRunning ends every command still running. Each has its own session, so
+// it would otherwise outlive the server that started it.
+func StopRunning() {
+	running.Lock()
+	defer running.Unlock()
+	for cmd := range running.m {
+		killJobProcess(cmd)
+	}
 }

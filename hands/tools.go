@@ -136,8 +136,8 @@ func WriteFile(ctx context.Context, path, content string) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	if isGitInternalPath(path) || isGitInternalPath(full) {
-		return nil, &GitWriteError{Path: full}
+	if err := checkWritable(path, full); err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return nil, err
@@ -196,8 +196,8 @@ func EditFile(ctx context.Context, path, old, new string) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	if isGitInternalPath(path) || isGitInternalPath(full) {
-		return nil, &GitWriteError{Path: full}
+	if err := checkWritable(path, full); err != nil {
+		return nil, err
 	}
 	if st, err := os.Stat(full); err != nil || st.IsDir() {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("not a file: %s", path)}, nil
@@ -281,8 +281,10 @@ func runOnceWithSandbox(ctx context.Context, argvOrShell string, timeoutS float6
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	doneCh := make(chan struct{})
+	trackRunning(cmd, true)
 	go func() {
 		_ = cmd.Wait()
+		trackRunning(cmd, false)
 		close(doneCh)
 	}()
 	deadline := time.NewTimer(time.Duration(timeoutS * float64(time.Second)))

@@ -505,6 +505,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // ServeHTTP runs the bound hands MCP server over Streamable HTTP until ctx is
 // done.
 func ServeHTTP(ctx context.Context, cfg ServerConfig, hcfg HTTPConfig) error {
+	defer StopRunning()
 	handler, err := NewHTTPHandler(cfg, hcfg)
 	if err != nil {
 		return err
