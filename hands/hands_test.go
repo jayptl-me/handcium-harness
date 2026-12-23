@@ -197,11 +197,15 @@ func TestTunnelGrantRefuses(t *testing.T) {
 	}
 	sibling := t.TempDir()
 	res, err = CallTool(ctx, "add_related_folder", map[string]any{"path": sibling, "why": "read"}, true)
-	if err != nil || res["ok"] != false || res["needs_human"] != true {
-		t.Fatalf("tunnel add_related_folder without grant = %v err %v", res, err)
+	if err != nil || res["ok"] != false || res["unavailable"] != true {
+		t.Fatalf("tunnel add_related_folder must be unavailable = %v err %v", res, err)
 	}
 	if got := RelatedFolders(ctx); len(got) != 0 {
 		t.Fatalf("refused tunnel add_related_folder added folder: %v", got)
+	}
+	res, err = CallTool(ctx, "drop_related_folder", map[string]any{"path": sibling}, true)
+	if err != nil || res["ok"] != false || res["unavailable"] != true {
+		t.Fatalf("tunnel drop_related_folder must be unavailable = %v err %v", res, err)
 	}
 	res, err = CallTool(ctx, "step_done", map[string]any{"step_id": "20261211-060000-abcdef", "result": "ok"}, true)
 	if err != nil || res["ok"] != false || res["needs_human"] != true {
@@ -1031,17 +1035,15 @@ func (f *fakeLanes) LaneWait(context.Context, string, float64) map[string]any {
 
 func TestTunnelGrantParityForAllGatedTools(t *testing.T) {
 	wantGrants := map[string]string{
-		"write_file":          "write",
-		"edit_file":           "write",
-		"run_command":         "run",
-		"box":                 "run",
-		"ask_t3":              "write",
-		"notify_phone":        "run",
-		"add_related_folder":  "write",
-		"drop_related_folder": "write",
-		"step_for_you":        "write",
-		"step_done":           "write",
-		"spawn_lane":          "run",
+		"write_file":   "write",
+		"edit_file":    "write",
+		"run_command":  "run",
+		"box":          "run",
+		"ask_t3":       "write",
+		"notify_phone": "run",
+		"step_for_you": "write",
+		"step_done":    "write",
+		"spawn_lane":   "run",
 	}
 	if len(TunnelAsks) != len(wantGrants) {
 		t.Fatalf("len(TunnelAsks) = %d, want %d", len(TunnelAsks), len(wantGrants))
@@ -1084,7 +1086,6 @@ func TestTunnelGrantParityForAllGatedTools(t *testing.T) {
 	}{
 		{"ask_t3", "write", "--run", "--write", map[string]any{"what": "sync box", "detail": "run import"}},
 		{"step_for_you", "write", "--run", "--write", map[string]any{"command": "echo hi", "expect": "hi"}},
-		{"drop_related_folder", "write", "--run", "--write", map[string]any{"path": sibling}},
 		{"notify_phone", "run", "--write", "--run", map[string]any{"text": "hello"}},
 		{"spawn_lane", "run", "--write", "--run", map[string]any{"task": "check build"}},
 	}

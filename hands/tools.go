@@ -3,6 +3,7 @@ package hands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -135,6 +136,9 @@ func WriteFile(ctx context.Context, path, content string) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
+	if isGitInternalPath(path) || isGitInternalPath(full) {
+		return nil, &GitWriteError{Path: full}
+	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return nil, err
 	}
@@ -162,6 +166,9 @@ func ListDir(ctx context.Context, path string) map[string]any {
 	}
 	names := []string{}
 	for _, e := range entries {
+		if IsProtectedPath(filepath.Join(full, e.Name())) {
+			continue
+		}
 		names = append(names, e.Name())
 	}
 	sort.Strings(names)
@@ -188,6 +195,9 @@ func EditFile(ctx context.Context, path, old, new string) (map[string]any, error
 	full, err := Resolve(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	if isGitInternalPath(path) || isGitInternalPath(full) {
+		return nil, &GitWriteError{Path: full}
 	}
 	if st, err := os.Stat(full); err != nil || st.IsDir() {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("not a file: %s", path)}, nil
@@ -220,6 +230,7 @@ type job struct {
 	cmd     *exec.Cmd
 	path    string
 	started time.Time
+	expires time.Time
 	mu      sync.Mutex
 	done    *int
 	doneCh  chan struct{}
@@ -233,14 +244,21 @@ var jobs = struct {
 // RunOnce runs argv (or a shell string) once; past timeoutS it becomes a
 // background job. Polling is a ticker, not Python's tight loop.
 func RunOnce(ctx context.Context, argvOrShell string, timeoutS float64, shell bool, argv []string) map[string]any {
+	return runOnceWithSandbox(ctx, argvOrShell, timeoutS, shell, argv, false, "")
+}
+
+func runOnceWithSandbox(ctx context.Context, argvOrShell string, timeoutS float64, shell bool, argv []string, useSandbox bool, profile string) map[string]any {
 	wd, err := WorkingDir(ctx)
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	var cmd *exec.Cmd
-	if shell {
+	switch {
+	case useSandbox:
+		cmd = exec.Command(sandboxExecPath, "-p", profile, "/bin/sh", "-c", argvOrShell)
+	case shell:
 		cmd = exec.Command("/bin/sh", "-c", argvOrShell)
-	} else {
+	default:
 		cmd = exec.Command(argvOrShell, argv...)
 	}
 	cmd.Dir = wd
@@ -257,6 +275,9 @@ func RunOnce(ctx context.Context, argvOrShell string, timeoutS float64, shell bo
 	if err := cmd.Start(); err != nil {
 		out.Close()
 		_ = os.Remove(outPath)
+		if useSandbox {
+			return map[string]any{"ok": false, "error": "sandbox-exec failed to start: " + err.Error()}
+		}
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	doneCh := make(chan struct{})
@@ -277,23 +298,7 @@ func RunOnce(ctx context.Context, argvOrShell string, timeoutS float64, shell bo
 			code := cmd.ProcessState.ExitCode()
 			return map[string]any{"ok": code == 0, "exit_code": code, "output": Clip(string(data))}
 		case <-deadline.C:
-			jobID := sysutil.RandID("job_", 5)
-			j := &job{cmd: cmd, path: outPath, started: time.Now(), doneCh: doneCh}
-			jobs.Lock()
-			jobs.m[jobID] = j
-			jobs.Unlock()
-			go func() {
-				<-doneCh
-				code := cmd.ProcessState.ExitCode()
-				j.mu.Lock()
-				j.done = &code
-				j.mu.Unlock()
-				out.Close()
-			}()
-			return map[string]any{
-				"ok": true, "job": jobID,
-				"note": fmt.Sprintf("still running after %ds, so it became a background job. Call job_output with job_id=%s to read it.", int(timeoutS), jobID),
-			}
+			return registerJob(ctx, cmd, outPath, out, doneCh, timeoutS)
 		case <-tick.C:
 			select {
 			case <-doneCh:
@@ -307,24 +312,53 @@ func RunOnce(ctx context.Context, argvOrShell string, timeoutS float64, shell bo
 		case <-ctx.Done():
 			// The caller gave up; the job keeps running detached, as in
 			// Python where the process owns it. Report it as a job.
-			jobID := sysutil.RandID("job_", 5)
-			j := &job{cmd: cmd, path: outPath, started: time.Now(), doneCh: doneCh}
-			jobs.Lock()
-			jobs.m[jobID] = j
-			jobs.Unlock()
-			go func() {
-				<-doneCh
-				code := cmd.ProcessState.ExitCode()
-				j.mu.Lock()
-				j.done = &code
-				j.mu.Unlock()
-				out.Close()
-			}()
-			return map[string]any{
-				"ok": true, "job": jobID,
-				"note": fmt.Sprintf("still running after %ds, so it became a background job. Call job_output with job_id=%s to read it.", int(timeoutS), jobID),
-			}
+			return registerJob(ctx, cmd, outPath, out, doneCh, timeoutS)
 		}
+	}
+}
+
+func registerJob(ctx context.Context, cmd *exec.Cmd, outPath string, out *os.File, doneCh chan struct{}, timeoutS float64) map[string]any {
+	jobID := sysutil.RandID("job_", 5)
+	j := &job{cmd: cmd, path: outPath, started: time.Now(), doneCh: doneCh, expires: AllowExpiry(ctx)}
+	jobs.Lock()
+	jobs.m[jobID] = j
+	jobs.Unlock()
+	if !j.expires.IsZero() {
+		go func() {
+			d := time.Until(j.expires)
+			if d < 0 {
+				d = 0
+			}
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-t.C:
+				select {
+				case <-doneCh:
+					return
+				default:
+				}
+				j.mu.Lock()
+				finished := j.done != nil
+				j.mu.Unlock()
+				if !finished {
+					killJobProcess(cmd)
+				}
+			case <-doneCh:
+			}
+		}()
+	}
+	go func() {
+		<-doneCh
+		code := cmd.ProcessState.ExitCode()
+		j.mu.Lock()
+		j.done = &code
+		j.mu.Unlock()
+		out.Close()
+	}()
+	return map[string]any{
+		"ok": true, "job": jobID,
+		"note": fmt.Sprintf("still running after %ds, so it became a background job. Call job_output with job_id=%s to read it.", int(timeoutS), jobID),
 	}
 }
 
@@ -333,7 +367,7 @@ func JobOutput(jobID string, tailLines int) map[string]any {
 	j := jobs.m[jobID]
 	jobs.Unlock()
 	if j == nil {
-		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown job %q (this process keeps jobs only in memory; a tunnel restart loses them)", jobID)}
+		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown job %q (this process keeps jobs only in memory; a server restart loses them)", jobID)}
 	}
 	data, _ := os.ReadFile(j.path)
 	text := string(data)
@@ -363,7 +397,7 @@ func JobOutput(jobID string, tailLines int) map[string]any {
 // or nil when the command may run.
 func CheckCommand(ctx context.Context, command string) map[string]any {
 	if built := MacBuildWhy(command); built != "" {
-		logLine(fmt.Sprintf("refused compute on the Mac: %.90s -> %s", command, built))
+		logLine("run_command refused reason=compute")
 		return map[string]any{
 			"ok": false, "blocked": true, "compute": true,
 			"error":   fmt.Sprintf("blocked: %q is a build, a test or an install, and those run on a compute box, never on this machine. Use box(name, command) with a configured box name (set HANDCIUM_BOXES if none are listed). Nothing ran.", built),
@@ -371,7 +405,7 @@ func CheckCommand(ctx context.Context, command string) map[string]any {
 		}
 	}
 	if why := Gate(ctx, command); why != "" {
-		logLine(fmt.Sprintf("blocked in %s mode: %.90s -> %s", Mode, command, why))
+		logLine(fmt.Sprintf("run_command refused reason=blocked mode=%s", Mode))
 		return map[string]any{
 			"ok": false, "blocked": true, "mode": Mode,
 			"error":   fmt.Sprintf("blocked: %s. This harness runs commands in %s mode; a person has to run this one, or the mode has to be widened before it starts.", why, Mode),
@@ -391,6 +425,12 @@ func RunCommand(ctx context.Context, command string, timeoutS float64) map[strin
 		t = 100
 	}
 	capS := math.Max(1, math.Min(t, CommandCapS))
+	if Mode == "work" && runtimeGOOS == "darwin" {
+		if st, err := os.Stat(sandboxExecPath); err != nil || st.IsDir() {
+			return map[string]any{"ok": false, "error": "sandbox-exec is missing; work mode refuses to run commands without it"}
+		}
+		return runOnceWithSandbox(ctx, command, capS, true, nil, true, SandboxProfile())
+	}
 	return RunOnce(ctx, command, capS, true, nil)
 }
 
@@ -418,7 +458,7 @@ func Box(ctx context.Context, name, command, action string) map[string]any {
 		return map[string]any{"ok": false, "error": "no command given", "hint": "box(name, 'ls ~/work')"}
 	}
 	if why := BoxGate(command); why != "" {
-		logLine(fmt.Sprintf("box %s refused: %.90s -> %s", alias, command, why))
+		logLine(fmt.Sprintf("box %s refused reason=blocked", alias))
 		return map[string]any{"ok": false, "blocked": true, "box": alias, "error": "blocked: " + why}
 	}
 	logLine(fmt.Sprintf("box %s: %.120s", alias, command))
@@ -448,6 +488,9 @@ func AskT3(ctx context.Context, what, detail string) (map[string]any, error) {
 		return nil, err
 	}
 	path := filepath.Join(requestsDir(), time.Now().Format("20060102-150405")+".json")
+	if IsProtectedPath(path) {
+		return map[string]any{"ok": false, "error": fmt.Sprintf("%q is a protected control path", path)}, nil
+	}
 	data, err := json.MarshalIndent(record, "", " ")
 	if err != nil {
 		return nil, err
@@ -460,12 +503,33 @@ func AskT3(ctx context.Context, what, detail string) (map[string]any, error) {
 		"note": "T3 has this and the turn ends here. Its result arrives as the next message in this chat; carry on from it."}, nil
 }
 
+func gitWorkdirAllowed(ctx context.Context) error {
+	wd, err := WorkingDir(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := realPath(wd)
+	if err != nil {
+		return err
+	}
+	if IsProtectedPath(r) {
+		return &ProtectedPathError{Path: r}
+	}
+	return nil
+}
+
 func GitStatus(ctx context.Context) map[string]any {
-	return RunOnce(ctx, "git", 20, false, []string{"status", "--short", "--branch"})
+	if err := gitWorkdirAllowed(ctx); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return RunOnce(ctx, "git", 20, false, gitSafeArgs("status", "--short", "--branch"))
 }
 
 func GitDiff(ctx context.Context, path string, staged bool) map[string]any {
-	args := []string{"diff"}
+	if err := gitWorkdirAllowed(ctx); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	args := []string{"diff", "--no-ext-diff"}
 	if staged {
 		args = append(args, "--cached")
 	}
@@ -479,17 +543,20 @@ func GitDiff(ctx context.Context, path string, staged bool) map[string]any {
 		}
 		args = append(args, "--", full)
 	}
-	return RunOnce(ctx, "git", 30, false, args)
+	return RunOnce(ctx, "git", 30, false, gitSafeArgs(args...))
 }
 
 func GitLog(ctx context.Context, limit int) map[string]any {
+	if err := gitWorkdirAllowed(ctx); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
 	if limit < 1 {
 		limit = 1
 	}
 	if limit > 100 {
 		limit = 100
 	}
-	return RunOnce(ctx, "git", 20, false, []string{"log", "--oneline", "-n", strconv.Itoa(limit)})
+	return RunOnce(ctx, "git", 20, false, gitSafeArgs("log", "--oneline", "-n", strconv.Itoa(limit)))
 }
 
 // ---- skills -----------------------------------------------------------------
@@ -513,7 +580,7 @@ func ListSkills() map[string]any {
 	}
 	names := []string{}
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() && !IsProtectedPath(filepath.Join(root, e.Name())) {
 			names = append(names, e.Name())
 		}
 	}
@@ -551,7 +618,13 @@ func ReadSkill(name string, maxChars int) (map[string]any, error) {
 	if !isWithin(root, full) {
 		return nil, fmt.Errorf("that path is outside the skills folder")
 	}
-	path := filepath.Join(full, "SKILL.md")
+	path, err := realPath(filepath.Join(full, "SKILL.md"))
+	if err != nil {
+		return nil, err
+	}
+	if IsProtectedPath(full) || IsProtectedPath(path) {
+		return nil, &ProtectedPathError{Path: path}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("no SKILL.md in %q", name)}, nil
@@ -662,7 +735,11 @@ func WhyStuck(ctx context.Context) map[string]any {
 	if safe == "" {
 		safe = "tunnel"
 	}
-	data, err := os.ReadFile(filepath.Join(recoveriesDir(), safe+".json"))
+	recPath := filepath.Join(recoveriesDir(), safe+".json")
+	if IsProtectedPath(recPath) {
+		return map[string]any{"ok": false, "error": fmt.Sprintf("%q is a protected control path", recPath)}
+	}
+	data, err := os.ReadFile(recPath)
 	if err != nil {
 		row := map[string]any{"status": "none", "attempts": 0, "since": nil, "steps": []any{}}
 		return map[string]any{"ok": true, "row": row, "say": stuckText(row)}
@@ -739,7 +816,11 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(stepsDir(), ident+".json"), data, 0o644); err != nil {
+	stepPath := filepath.Join(stepsDir(), ident+".json")
+	if IsProtectedPath(stepPath) {
+		return map[string]any{"ok": false, "ran": false, "error": fmt.Sprintf("%q is a protected control path", stepPath)}, nil
+	}
+	if err := os.WriteFile(stepPath, data, 0o644); err != nil {
 		return map[string]any{"ok": false, "ran": false, "error": fmt.Sprintf("the step could not be recorded (%v)", err)}, nil
 	}
 	logLine("step_for_you: " + sysutil.TruncateRunes(command, 90))
@@ -777,6 +858,9 @@ func StepDone(stepID, result string, failed bool) map[string]any {
 	path, err := realPath(candidate)
 	if err != nil || path == baseDir || !isWithin(baseDir, path) {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("step %q resolves outside the steps folder", stepID)}
+	}
+	if IsProtectedPath(baseDir) || IsProtectedPath(path) {
+		return map[string]any{"ok": false, "error": fmt.Sprintf("%q is a protected control path", path)}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -817,7 +901,11 @@ func WaitingSteps() map[string]any {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			data, err := os.ReadFile(filepath.Join(stepsDir(), name))
+			stepPath := filepath.Join(stepsDir(), name)
+			if IsProtectedPath(stepPath) {
+				continue
+			}
+			data, err := os.ReadFile(stepPath)
 			if err != nil {
 				continue
 			}
@@ -837,17 +925,15 @@ func WaitingSteps() map[string]any {
 
 // TunnelAsks names the tools that need a human grant from the tunnel side.
 var TunnelAsks = map[string]string{
-	"write_file":          "write",
-	"edit_file":           "write",
-	"run_command":         "run",
-	"box":                 "run",
-	"ask_t3":              "write",
-	"notify_phone":        "run",
-	"add_related_folder":  "write",
-	"drop_related_folder": "write",
-	"step_for_you":        "write",
-	"step_done":           "write",
-	"spawn_lane":          "run",
+	"write_file":   "write",
+	"edit_file":    "write",
+	"run_command":  "run",
+	"box":          "run",
+	"ask_t3":       "write",
+	"notify_phone": "run",
+	"step_for_you": "write",
+	"step_done":    "write",
+	"spawn_lane":   "run",
 }
 
 // ToolNames is every tool this server and the in-process hands offer.
@@ -860,6 +946,74 @@ var ToolNames = []string{
 	"spawn_lane", "lanes", "lane_read", "lane_wait",
 }
 
+func reasonOfErr(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	var protected *ProtectedPathError
+	if errors.As(err, &protected) {
+		return "protected"
+	}
+	var outside *OutsideFolder
+	if errors.As(err, &outside) {
+		return "outside"
+	}
+	var gitWrite *GitWriteError
+	if errors.As(err, &gitWrite) {
+		return "git_internal"
+	}
+	if os.IsNotExist(err) {
+		return "not_found"
+	}
+	if os.IsPermission(err) {
+		return "permission_denied"
+	}
+	return reasonFromText(err.Error())
+}
+
+func reasonFromText(s string) string {
+	l := strings.ToLower(s)
+	switch {
+	case strings.Contains(l, "protected"):
+		return "protected"
+	case strings.Contains(l, "outside"):
+		return "outside"
+	case strings.Contains(l, ".git folder"):
+		return "git_internal"
+	case strings.Contains(l, "not a file"), strings.Contains(l, "not a directory"),
+		strings.Contains(l, "not found"), strings.Contains(l, "no such file"),
+		strings.Contains(l, "unknown job"):
+		return "not_found"
+	case strings.Contains(l, "permission denied"):
+		return "permission_denied"
+	case strings.Contains(l, "invalid"), strings.Contains(l, "unparseable"), strings.Contains(l, "unknown tool"):
+		return "invalid"
+	case strings.Contains(l, "refused"), strings.Contains(l, "not allowed"),
+		strings.Contains(l, "not available"), strings.Contains(l, "outside the"):
+		return "refused"
+	}
+	return "failed"
+}
+
+func failureReason(result map[string]any) string {
+	if result == nil {
+		return "failed"
+	}
+	if b, _ := result["needs_human"].(bool); b {
+		return "no_grant"
+	}
+	if b, _ := result["blocked"].(bool); b {
+		if c, _ := result["compute"].(bool); c {
+			return "compute"
+		}
+		return "blocked"
+	}
+	if s, _ := result["error"].(string); s != "" {
+		return reasonFromText(s)
+	}
+	return "failed"
+}
+
 // CallTool runs one tool and returns Python's result-dict shape. An unknown
 // tool or malformed use returns an error (the loop formats it as
 // "Type: message"; the MCP layer packs it as an isError result).
@@ -868,6 +1022,13 @@ func CallTool(ctx context.Context, name string, args map[string]any, viaTunnel b
 		args = map[string]any{}
 	}
 	if viaTunnel {
+		if name == "add_related_folder" || name == "drop_related_folder" {
+			logLine(fmt.Sprintf("%s refused: reason=unavailable", name))
+			return map[string]any{
+				"ok": false, "tool": name, "unavailable": true,
+				"error": fmt.Sprintf("%s is not available on web doors; folders are set on this machine only", name),
+			}, nil
+		}
 		if need, ok := TunnelAsks[name]; ok && !AllowGrants(ctx)[need] {
 			what := "write files"
 			flag := "--write"
@@ -875,7 +1036,7 @@ func CallTool(ctx context.Context, name string, args map[string]any, viaTunnel b
 				what = "run commands"
 				flag = "--run"
 			}
-			logLine(fmt.Sprintf("tunnel %s refused: no fresh %s grant", name, need))
+			logLine(fmt.Sprintf("%s refused: reason=no_grant need=%s", name, need))
 			sess := ctxSession(ctx)
 			if sess == "" {
 				sess = "<id>"
@@ -886,16 +1047,22 @@ func CallTool(ctx context.Context, name string, args map[string]any, viaTunnel b
 			}
 			return map[string]any{
 				"ok": false, "needs_human": true, "tool": name,
-				"error": fmt.Sprintf("the ChatGPT tunnel may not %s without a fresh grant. Run, on this machine: handcium hands allow --session %s --cwd %s --minutes 15 %s - and this call works until it expires. Nothing was written or run.", what, sess, dir, flag),
+				"error": fmt.Sprintf("this session may not %s without a fresh grant. Run, on this machine: handcium hands allow --session %s --cwd %s --minutes 15 %s - and this call works until it expires. Nothing was written or run.", what, sess, dir, flag),
 			}, nil
 		}
 	}
 	started := time.Now()
 	result, err := dispatch(ctx, name, args)
 	if err != nil {
+		logLine(fmt.Sprintf("%s %.1fs -> ok=false reason=%s", name, time.Since(started).Seconds(), reasonOfErr(err)))
 		return nil, err
 	}
-	logLine(fmt.Sprintf("%s %.1fs -> ok=%v", name, time.Since(started).Seconds(), result["ok"]))
+	ok, _ := result["ok"].(bool)
+	if ok {
+		logLine(fmt.Sprintf("%s %.1fs -> ok=true", name, time.Since(started).Seconds()))
+	} else {
+		logLine(fmt.Sprintf("%s %.1fs -> ok=false reason=%s", name, time.Since(started).Seconds(), failureReason(result)))
+	}
 	return result, nil
 }
 
@@ -1024,6 +1191,9 @@ func AllowMain(ctx context.Context, argv []string) int {
 	}
 	if minutes < 1 {
 		minutes = 1
+	}
+	if maxMinutes := MaxGrantDuration.Minutes(); minutes > maxMinutes {
+		minutes = maxMinutes
 	}
 
 	allowPath := AllowPath()

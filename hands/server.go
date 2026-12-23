@@ -58,106 +58,120 @@ func NewServer(cfg ServerConfig) (*mcp.Server, error) {
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: ServerVersion}, nil)
 
-	add(srv, bound, "read_file", "Read a text file in the session's project, or in a related folder, with line numbers.",
+	add(srv, bound, "read_file", "Read a text file.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in readFileIn) (map[string]any, error) {
 			return CallTool(ctx, "read_file", toArgs(in), true)
 		})
-	add(srv, bound, "write_file", "Write a text file in the session's project, creating folders as needed.",
+	add(srv, bound, "write_file", "Write a text file, creating folders.",
+		toolAnn(false, true, false),
 		func(ctx context.Context, in writeFileIn) (map[string]any, error) {
 			return CallTool(ctx, "write_file", toArgs(in), true)
 		})
-	add(srv, bound, "edit_file", "Replace one exact piece of text in a file, leaving the rest untouched. Copy the old text from read_file exactly, whitespace included. Use this rather than write_file for a change to an existing file.",
+	add(srv, bound, "edit_file", "Replace exact text in a file.",
+		toolAnn(false, true, false),
 		func(ctx context.Context, in editFileIn) (map[string]any, error) {
 			return CallTool(ctx, "edit_file", toArgs(in), true)
 		})
-	add(srv, bound, "list_dir", "List a directory in the session's project or a related folder.",
+	add(srv, bound, "list_dir", "List a folder.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in listDirIn) (map[string]any, error) {
 			return CallTool(ctx, "list_dir", toArgs(in), true)
 		})
-	add(srv, bound, "run_command", "Run a shell command in the project root. Hard cap 100 seconds; if it is still running after that it becomes a background job and you get a job_id to poll with job_output. Never assume a command succeeded: read its exit_code and output.",
+	add(srv, bound, "run_command", "Run a shell command; long ones become background jobs.",
+		toolAnn(false, true, true),
 		func(ctx context.Context, in runCommandIn) (map[string]any, error) {
 			return CallTool(ctx, "run_command", toArgs(in), true)
 		})
-	add(srv, bound, "job_output", "Read the output of a background job started by run_command.",
+	add(srv, bound, "job_output", "Read a background job's output.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in jobOutputIn) (map[string]any, error) {
 			return CallTool(ctx, "job_output", toArgs(in), true)
 		})
-	add(srv, bound, "box", "Run ONE command on a compute box from the configured box list (HANDCIUM_BOXES) instead of this machine. Use it for anything that builds, tests or installs. Allowed verbs are reads and builds only; nothing that deletes, escalates or pushes. Hard cap 100 seconds.",
+	add(srv, bound, "box", "Run one command on a compute box.",
+		toolAnn(false, true, true),
 		func(ctx context.Context, in boxIn) (map[string]any, error) {
 			return CallTool(ctx, "box", toArgs(in), true)
 		})
-	add(srv, bound, "ask_t3", "Hand a job to the T3 session and end your turn. Use it when the job needs something you do not have: copying this project to a compute box, running the Godot import or a long build there, a git step, a file outside this folder. T3 does it and writes back in this chat; you then carry on.",
-		func(ctx context.Context, in askT3In) (map[string]any, error) {
-			return CallTool(ctx, "ask_t3", toArgs(in), true)
-		})
-	add(srv, bound, "git_status", "Read-only: git status for the project.",
+	add(srv, bound, "git_status", "Git status.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in emptyIn) (map[string]any, error) {
 			return CallTool(ctx, "git_status", toArgs(in), true)
 		})
-	add(srv, bound, "git_diff", "Read-only: git diff for the project or one path.",
+	add(srv, bound, "git_diff", "Git diff.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in gitDiffIn) (map[string]any, error) {
 			return CallTool(ctx, "git_diff", toArgs(in), true)
 		})
-	add(srv, bound, "git_log", "Read-only: recent commits.",
+	add(srv, bound, "git_log", "Recent git commits.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in gitLogIn) (map[string]any, error) {
 			return CallTool(ctx, "git_log", toArgs(in), true)
 		})
-	add(srv, bound, "list_skills", "List the skill notes kept on this machine, one line each. Read-only.",
+	add(srv, bound, "list_skills", "List skill notes.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in emptyIn) (map[string]any, error) {
 			return CallTool(ctx, "list_skills", toArgs(in), true)
 		})
-	add(srv, bound, "read_skill", "Read one skill note in full. Read-only, and always outside the project.",
+	add(srv, bound, "read_skill", "Read one skill note.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in readSkillIn) (map[string]any, error) {
 			return CallTool(ctx, "read_skill", toArgs(in), true)
 		})
-	add(srv, bound, "why_stuck", "Why this thread's last turn stopped: since when, how many tries and every recovery step with its time. Read-only.",
+	add(srv, bound, "why_stuck", "Why the last turn stopped.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in emptyIn) (map[string]any, error) {
 			return CallTool(ctx, "why_stuck", toArgs(in), true)
 		})
-	add(srv, bound, "notify_phone", "Send one short line to the user's phone (their own bot). Outbound only, and capped per turn so it cannot become noise.",
-		func(ctx context.Context, in notifyPhoneIn) (map[string]any, error) {
-			return CallTool(ctx, "notify_phone", toArgs(in), true)
-		})
-	add(srv, bound, "add_related_folder", "Let this thread read one folder outside its project - a shared spec, a sibling repo, a design doc. Read-only: nothing here can be written or run in it. A parent of the project folder is refused.",
-		func(ctx context.Context, in addRelatedIn) (map[string]any, error) {
-			return CallTool(ctx, "add_related_folder", toArgs(in), true)
-		})
-	add(srv, bound, "related", "Read-only: the folders this thread may read outside its project.",
+	add(srv, bound, "related", "List extra read-only folders.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in emptyIn) (map[string]any, error) {
 			return CallTool(ctx, "related", toArgs(in), true)
 		})
-	add(srv, bound, "drop_related_folder", "Remove one folder from this thread's related folders.",
-		func(ctx context.Context, in dropRelatedIn) (map[string]any, error) {
-			return CallTool(ctx, "drop_related_folder", toArgs(in), true)
-		})
-	add(srv, bound, "step_for_you", "Hand a step to the user that only a person may do — a sign-in, a key, a command on a machine the harness must not touch, a payment. Give the exact command, the folder and what they should see when it worked. It is NEVER run; it becomes a card and waits for them.",
+	add(srv, bound, "step_for_you", "Ask the user to run a step; never runs it.",
+		toolAnn(false, false, false),
 		func(ctx context.Context, in stepForYouIn) (map[string]any, error) {
 			return CallTool(ctx, "step_for_you", toArgs(in), true)
 		})
-	add(srv, bound, "step_done", "Mark a step from step_for_you done or failed, once the user says what happened.",
+	add(srv, bound, "step_done", "Mark a user step done or failed.",
+		toolAnn(false, false, false),
 		func(ctx context.Context, in stepDoneIn) (map[string]any, error) {
 			return CallTool(ctx, "step_done", toArgs(in), true)
 		})
-	add(srv, bound, "waiting_steps", "List the steps still waiting on the user. Read-only.",
+	add(srv, bound, "waiting_steps", "List waiting user steps.",
+		toolAnn(true, false, false),
 		func(ctx context.Context, in emptyIn) (map[string]any, error) {
 			return CallTool(ctx, "waiting_steps", toArgs(in), true)
 		})
-	add(srv, bound, "spawn_lane", "Start a second chat on the same site, given one self-contained question. It works in its own tab with its own receipts; ask for its answer with lane_wait or lane_read. Up to 3 at once.",
-		func(ctx context.Context, in spawnLaneIn) (map[string]any, error) {
-			return CallTool(ctx, "spawn_lane", toArgs(in), true)
-		})
-	add(srv, bound, "lanes", "Read-only: every lane, what it was asked, and how it ended.",
-		func(ctx context.Context, in emptyIn) (map[string]any, error) {
-			return CallTool(ctx, "lanes", toArgs(in), true)
-		})
-	add(srv, bound, "lane_read", "Read-only: one lane's whole answer.",
-		func(ctx context.Context, in laneReadIn) (map[string]any, error) {
-			return CallTool(ctx, "lane_read", toArgs(in), true)
-		})
-	add(srv, bound, "lane_wait", "Wait for one lane to finish, then give its answer.",
-		func(ctx context.Context, in laneWaitIn) (map[string]any, error) {
-			return CallTool(ctx, "lane_wait", toArgs(in), true)
-		})
+	if NotifySend != nil {
+		add(srv, bound, "notify_phone", "Send one short line to the user's phone.",
+			toolAnn(false, false, true),
+			func(ctx context.Context, in notifyPhoneIn) (map[string]any, error) {
+				return CallTool(ctx, "notify_phone", toArgs(in), true)
+			})
+	}
+	if LanesImpl != nil {
+		add(srv, bound, "spawn_lane", "Start a second chat for one self-contained question.",
+			toolAnn(false, true, true),
+			func(ctx context.Context, in spawnLaneIn) (map[string]any, error) {
+				return CallTool(ctx, "spawn_lane", toArgs(in), true)
+			})
+		add(srv, bound, "lanes", "List lanes and how they ended.",
+			toolAnn(true, false, false),
+			func(ctx context.Context, in emptyIn) (map[string]any, error) {
+				return CallTool(ctx, "lanes", toArgs(in), true)
+			})
+		add(srv, bound, "lane_read", "Read one lane's answer.",
+			toolAnn(true, false, false),
+			func(ctx context.Context, in laneReadIn) (map[string]any, error) {
+				return CallTool(ctx, "lane_read", toArgs(in), true)
+			})
+		add(srv, bound, "lane_wait", "Wait for one lane, then return its answer.",
+			toolAnn(true, false, false),
+			func(ctx context.Context, in laneWaitIn) (map[string]any, error) {
+				return CallTool(ctx, "lane_wait", toArgs(in), true)
+			})
+	}
 	return srv, nil
 }
 
@@ -170,15 +184,25 @@ func Serve(ctx context.Context, cfg ServerConfig) error {
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
 
+func toolAnn(readOnly, destructive, openWorld bool) *mcp.ToolAnnotations {
+	d, o := destructive, openWorld
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    readOnly,
+		DestructiveHint: &d,
+		OpenWorldHint:   &o,
+	}
+}
+
 func add[In any](srv *mcp.Server, cfg ServerConfig, name, description string,
+	annotations *mcp.ToolAnnotations,
 	fn func(ctx context.Context, in In) (map[string]any, error)) {
-	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: description},
+	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: description, Annotations: annotations},
 		func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, map[string]any, error) {
 			boundCtx := WithContext(ctx, cfg.CWD, cfg.SessionID)
 			result, err := fn(boundCtx, in)
 			if err != nil {
+				logLine(fmt.Sprintf("%s failed reason=%s", name, reasonOfErr(err)))
 				msg := fmt.Sprintf("%s failed: %v", name, err)
-				logLine(msg)
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: msg}},
 					IsError: true,

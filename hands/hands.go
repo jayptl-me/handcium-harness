@@ -41,7 +41,7 @@ const (
 var phoneSent atomic.Int64
 
 // Mode is HANDCIUM_HANDS_MODE: safe (read-only
-// verbs), trusted, or dangerous.
+// verbs), trusted, work (ordinary commands, sandboxed on macOS), or dangerous.
 var Mode = envMode()
 
 func envMode() string {
@@ -89,8 +89,8 @@ func relatedPath() string {
 	return filepath.Join(stateDir(), "related.json")
 }
 
-// AllowPath is the tunnel grant file: a fresh grant left here lets
-// the ChatGPT tunnel write or run until it expires.
+// AllowPath is the grant file: a fresh grant left here lets a web
+// door write or run until it expires.
 func AllowPath() string {
 	if p := os.Getenv("HANDCIUM_ALLOW_PATH"); p != "" {
 		return p
@@ -182,26 +182,47 @@ func WorkingDir(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("no working directory bound for this session: pass --session and --cwd (or set HANDCIUM_SESSION_ID and HANDCIUM_CWD)")
 }
 
-// realPath is os.path.realpath: symlinks resolved for the existing prefix,
-// lexical for the rest (the target may not exist yet).
+// realPath is os.path.realpath: symlinks resolved for the existing prefix
+// and even for a dangling final symlink, lexical for the rest (the target may
+// not exist yet).
 func realPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err
 	}
-	abs = filepath.Clean(abs)
+	return realPathDepth(filepath.Clean(abs), 0)
+}
+
+func realPathDepth(abs string, depth int) (string, error) {
+	if depth > 255 {
+		return abs, nil
+	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		return resolved, nil
 	}
 	dir, rest := filepath.Split(abs)
-	if dir == abs {
+	if dir == "" || filepath.Clean(dir) == abs {
 		return abs, nil
 	}
-	resolvedDir, err := realPath(dir)
+	resolvedDir, err := realPathDepth(filepath.Clean(dir), depth+1)
 	if err != nil {
 		return abs, nil
 	}
-	return filepath.Join(resolvedDir, rest), nil
+	candidate := filepath.Join(resolvedDir, rest)
+	if fi, err := os.Lstat(candidate); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(candidate)
+		if err != nil {
+			return candidate, nil
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(resolvedDir, target)
+		}
+		if resolved, err := realPathDepth(filepath.Clean(target), depth+1); err == nil {
+			return resolved, nil
+		}
+		return filepath.Clean(target), nil
+	}
+	return candidate, nil
 }
 
 func expandUser(p string) string {
@@ -231,14 +252,22 @@ func isWithin(parent, child string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// Resolve is a path inside the session directory, or a loud refusal.
+// Resolve is a writable path inside one of the allowed roots, or a loud
+// refusal. Protected control paths are refused everywhere.
 func Resolve(ctx context.Context, path string) (string, error) {
 	root, err := WorkingDir(ctx)
 	if err != nil {
 		return "", err
 	}
 	root, _ = realPath(root)
+	roots := AllowedRoots(ctx)
 	if path == "" {
+		if IsProtectedPath(root) {
+			return "", &ProtectedPathError{Path: root}
+		}
+		if !inAllowedRoot(roots, root) {
+			return "", &OutsideFolder{Msg: fmt.Sprintf("%q is outside the allowed folders %s", path, strings.Join(roots, ", "))}
+		}
 		return root, nil
 	}
 	path = expandUser(path)
@@ -250,10 +279,13 @@ func Resolve(ctx context.Context, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !isWithin(root, real) {
-		return "", &OutsideFolder{Msg: fmt.Sprintf("%q is outside the session directory %s", path, root)}
+	if IsProtectedPath(real) {
+		return "", &ProtectedPathError{Path: real}
 	}
-	return real, nil
+	if inAllowedRoot(roots, real) {
+		return real, nil
+	}
+	return "", &OutsideFolder{Msg: fmt.Sprintf("%q is outside the allowed folders %s", path, strings.Join(roots, ", "))}
 }
 
 // ---- related folders: context from outside, read-only -----------------------
@@ -328,15 +360,22 @@ func RelatedFolders(ctx context.Context) []string {
 	return out
 }
 
-// ResolveRead is a path this thread may read: inside the project, or inside
-// a related folder.
+// ResolveRead is a path this thread may read: inside an allowed root, or
+// inside a related folder. Protected control paths are refused.
 func ResolveRead(ctx context.Context, path string) (string, error) {
 	root, err := WorkingDir(ctx)
 	if err != nil {
 		return "", err
 	}
 	root, _ = realPath(root)
+	roots := AllowedRoots(ctx)
 	if path == "" {
+		if IsProtectedPath(root) {
+			return "", &ProtectedPathError{Path: root}
+		}
+		if !inAllowedRoot(roots, root) {
+			return "", &OutsideFolder{Msg: fmt.Sprintf("%q is outside the allowed folders and every related folder", path)}
+		}
 		return root, nil
 	}
 	p := expandUser(path)
@@ -348,7 +387,10 @@ func ResolveRead(ctx context.Context, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if isWithin(root, real) {
+	if IsProtectedPath(real) {
+		return "", &ProtectedPathError{Path: real}
+	}
+	if inAllowedRoot(roots, real) {
 		return real, nil
 	}
 	for _, folder := range RelatedFolders(ctx) {
@@ -356,7 +398,7 @@ func ResolveRead(ctx context.Context, path string) (string, error) {
 			return real, nil
 		}
 	}
-	return "", &OutsideFolder{Msg: fmt.Sprintf("%q is outside the session directory %s and every related folder", path, root)}
+	return "", &OutsideFolder{Msg: fmt.Sprintf("%q is outside the allowed folders and every related folder", p)}
 }
 
 // AddRelatedFolder lets this thread read one folder outside its project.
@@ -377,6 +419,9 @@ func AddRelatedFolder(ctx context.Context, path, why string) map[string]any {
 	}
 	if st, err := os.Stat(full); err != nil || !st.IsDir() {
 		return fail(fmt.Sprintf("not a folder: %s", raw))
+	}
+	if IsProtectedPath(full) {
+		return fail(fmt.Sprintf("%q is a protected control path", full))
 	}
 	root, err := WorkingDir(ctx)
 	if err != nil {
@@ -1438,31 +1483,51 @@ func Gate(ctx context.Context, command string) string {
 	if Mode == "dangerous" {
 		return ""
 	}
+	if Mode == "work" && runtimeGOOS == "darwin" {
+		return workGate(ctx, command)
+	}
+	mode := Mode
+	if mode == "work" {
+		// On systems other than macOS work mode has no sandbox and behaves as
+		// trusted mode.
+		mode = "trusted"
+	}
 	cmds, errWhy := parseShellCommands(command)
 	if errWhy != "" {
-		return fmt.Sprintf("%s in %s mode", errWhy, Mode)
+		return fmt.Sprintf("%s in %s mode", errWhy, mode)
 	}
 	for _, cmd := range cmds {
 		for _, a := range cmd.Assigns {
 			if a.Dynamic {
-				return fmt.Sprintf("%s in environment assignment is refused in %s mode", a.Reason, Mode)
+				return fmt.Sprintf("%s in environment assignment is refused in %s mode", a.Reason, mode)
 			}
 			if isDangerousEnv(a.Name) {
-				return fmt.Sprintf("environment override %q is refused in %s mode", a.Name, Mode)
+				return fmt.Sprintf("environment override %q is refused in %s mode", a.Name, mode)
 			}
 		}
 		for _, r := range cmd.Redirs {
 			if r.Dynamic {
-				return fmt.Sprintf("%s in redirection is refused in %s mode", r.Reason, Mode)
+				return fmt.Sprintf("%s in redirection is refused in %s mode", r.Reason, mode)
+			}
+			if r.Target != "" {
+				candidate := expandUser(r.Target)
+				if !filepath.IsAbs(candidate) {
+					if wd, werr := WorkingDir(ctx); werr == nil {
+						candidate = filepath.Join(wd, candidate)
+					}
+				}
+				if IsProtectedPath(candidate) {
+					return fmt.Sprintf("%q is a protected control path", r.Target)
+				}
 			}
 		}
 		for _, w := range cmd.Args {
 			if w.Dynamic {
-				return fmt.Sprintf("%s is refused in %s mode", w.Reason, Mode)
+				return fmt.Sprintf("%s is refused in %s mode", w.Reason, mode)
 			}
 		}
 		if len(cmd.Args) == 0 {
-			if Mode == "safe" && (len(cmd.Assigns) > 0 || len(cmd.Redirs) > 0) {
+			if mode == "safe" && (len(cmd.Assigns) > 0 || len(cmd.Redirs) > 0) {
 				return "bare assignment or redirection is refused in safe mode"
 			}
 			continue
@@ -1472,24 +1537,24 @@ func Gate(ctx context.Context, command string) string {
 			for _, a := range cmd.Args[1:] {
 				name, _, _ := strings.Cut(a.Value, "=")
 				if isDangerousEnv(name) {
-					return fmt.Sprintf("environment override %q is refused in %s mode", name, Mode)
+					return fmt.Sprintf("environment override %q is refused in %s mode", name, mode)
 				}
 			}
 		}
 		if denyVerbs[verb] {
-			return fmt.Sprintf("%q is refused in %s mode", verb, Mode)
+			return fmt.Sprintf("%q is refused in %s mode", verb, mode)
 		}
 		subcmd, subIdx, _ := resolveSubcommand(verb, cmd.Args)
 		if verb == "curl" {
 			if bad := hasCurlOutputFlag(cmd.Args); bad != "" {
-				return fmt.Sprintf("curl %s is refused in %s mode", bad, Mode)
+				return fmt.Sprintf("curl %s is refused in %s mode", bad, mode)
 			}
 		}
 		if denyPairs[[2]string{verb, subcmd}] {
-			return fmt.Sprintf("%s %s is refused in %s mode", verb, subcmd, Mode)
+			return fmt.Sprintf("%s %s is refused in %s mode", verb, subcmd, mode)
 		}
 		if verb == "git" && denyGit[subcmd] {
-			return fmt.Sprintf("'git %s' is refused in %s mode", subcmd, Mode)
+			return fmt.Sprintf("'git %s' is refused in %s mode", subcmd, mode)
 		}
 		if why := dangerousExecFlagWhy(verb, subcmd, subIdx, cmd.Args); why != "" {
 			return why
@@ -1499,9 +1564,12 @@ func Gate(ctx context.Context, command string) string {
 				if _, ok := err.(*OutsideFolder); ok {
 					return fmt.Sprintf("%q is outside the session directory", p)
 				}
+				if _, ok := err.(*ProtectedPathError); ok {
+					return fmt.Sprintf("%q is a protected control path", p)
+				}
 			}
 		}
-		if Mode != "safe" {
+		if mode != "safe" {
 			continue
 		}
 		if len(cmd.Redirs) > 0 {
