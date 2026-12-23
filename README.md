@@ -63,6 +63,17 @@ handcium-harness web status         # on/off per door, time left, public address
 handcium-harness web off            # stop all three jobs and remove grants
 ```
 
+By default a web chat reaches one folder and read-only commands. Two settings in the plist
+files widen that:
+
+- `HANDCIUM_ROOTS=/` lets it read and write the whole computer.
+- `HANDCIUM_HANDS_MODE=work` lets it run ordinary commands inside the macOS sandbox.
+
+Even then it cannot open Handcium's own sign-in, grant and on/off files, change login
+programs, or run `sudo` and `launchctl`. `git push` and creating or merging pull requests are
+refused when written plainly; treat that as a seat belt, not a lock. Everything else you can
+read, a connected chat can read too, so turn web access off when you are done.
+
 Put the three launchd plist files in `~/.local/state/handcium-hands/web/`
 (never `~/Library/LaunchAgents`). `web on` bootstraps them with `launchctl`,
 writes matching write+run grants, checks the local `/healthz` doors on ports
@@ -84,4 +95,4 @@ Do not commit tokens, `.env` files, or browser profile directories. See [SECURIT
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+Handcium Harness is made and maintained by Jay Patel, under the [MIT licence](LICENSE).

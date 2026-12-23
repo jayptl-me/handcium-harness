@@ -12,13 +12,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/jayptl-me/handcium-harness/hands"
 )
 
 // Protocol is the MCP revision this client speaks.
@@ -74,7 +73,7 @@ func (s *Server) Start() error {
 		return nil
 	}
 	cmd := exec.Command(s.Command, s.Args...)
-	cmd.Env = mergeEnv(hands.ChildEnv(), s.Env)
+	cmd.Env = serverEnv(os.Environ(), s.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		s.mu.Unlock()
@@ -124,6 +123,27 @@ func (s *Server) Start() error {
 		return err
 	}
 	return nil
+}
+
+// serverEnv never passes this program's own settings or keys on by accident: a
+// server gets what a program needs to run, plus what its own entry names.
+func serverEnv(parent []string, explicit map[string]string) []string {
+	allowed := map[string]bool{
+		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "SHELL": true,
+		"USERPROFILE": true, "SYSTEMROOT": true, "SYSTEMDRIVE": true, "WINDIR": true,
+		"COMSPEC": true, "PATHEXT": true, "PROGRAMFILES": true, "PROGRAMDATA": true,
+		"TMPDIR": true, "TEMP": true, "TMP": true, "LANG": true, "TZ": true,
+		"APPDATA": true, "LOCALAPPDATA": true,
+		"XDG_CONFIG_HOME": true, "XDG_CACHE_HOME": true, "XDG_DATA_HOME": true,
+	}
+	base := []string{}
+	for _, kv := range parent {
+		key, _, _ := strings.Cut(kv, "=")
+		if up := strings.ToUpper(key); allowed[up] || strings.HasPrefix(up, "LC_") {
+			base = append(base, kv)
+		}
+	}
+	return mergeEnv(base, explicit)
 }
 
 func mergeEnv(base []string, overrides map[string]string) []string {

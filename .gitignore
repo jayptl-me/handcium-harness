@@ -18,7 +18,6 @@ handcium-tabs.json
 !.env.example
 .bridge-token
 *.token
-.stitch.json
 
 # Browser profiles & captures
 profiles/

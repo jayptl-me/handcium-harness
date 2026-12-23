@@ -628,7 +628,7 @@ func TestStartFiltersHostEnvAndAppliesExplicitOverrides(t *testing.T) {
 	t.Setenv("DIA_BRIDGE_SECRET", "strip-dia")
 	t.Setenv("OPENAI_API_KEY", "strip-key")
 	t.Setenv("MY_AUTH_TOKEN", "strip-token")
-	t.Setenv("MCP_SAFE_HOST_VAR", "keep-me")
+	t.Setenv("MCP_SAFE_HOST_VAR", "not-named-by-the-server-entry")
 	t.Setenv("HANDCIUM_OVERRIDE_VAR", "host-value")
 
 	s := NewServer("fake", os.Args[0],
@@ -663,13 +663,13 @@ func TestStartFiltersHostEnvAndAppliesExplicitOverrides(t *testing.T) {
 		seen[k] = append(seen[k], v)
 	}
 
-	for _, stripped := range []string{"DIA_BRIDGE_SECRET", "OPENAI_API_KEY", "MY_AUTH_TOKEN"} {
+	for _, stripped := range []string{"DIA_BRIDGE_SECRET", "OPENAI_API_KEY", "MY_AUTH_TOKEN", "MCP_SAFE_HOST_VAR"} {
 		if vals, ok := seen[stripped]; ok {
 			t.Fatalf("host var %s leaked to child env: %v", stripped, vals)
 		}
 	}
-	if vals := seen["MCP_SAFE_HOST_VAR"]; len(vals) != 1 || vals[0] != "keep-me" {
-		t.Fatalf("MCP_SAFE_HOST_VAR = %v, want [keep-me]", vals)
+	if len(seen["PATH"]) != 1 {
+		t.Fatalf("PATH = %v, want it passed on once", seen["PATH"])
 	}
 	if vals := seen["CONNECTOR_API_KEY"]; len(vals) != 1 || vals[0] != "explicit-connector-secret" {
 		t.Fatalf("CONNECTOR_API_KEY = %v, want [explicit-connector-secret]", vals)
@@ -679,5 +679,14 @@ func TestStartFiltersHostEnvAndAppliesExplicitOverrides(t *testing.T) {
 	}
 	if vals := seen["HANDCIUM_OVERRIDE_VAR"]; len(vals) != 1 || vals[0] != "override-value" {
 		t.Fatalf("HANDCIUM_OVERRIDE_VAR = %v, want single deduplicated [override-value]", vals)
+	}
+}
+
+func TestServerEnvDoesNotInheritHostSecrets(t *testing.T) {
+	got := strings.Join(serverEnv(
+		[]string{"PATH=/safe", "HOME=/home", "OPENAI_API_KEY=x", "DIA_BRIDGE_TOKEN=x", "DATABASE_URL=x", "UNRECOGNIZED=x"},
+		map[string]string{"PATH": "/explicit", "SERVER_API_KEY": "explicit"}), "\n")
+	if got != "HOME=/home\nPATH=/explicit\nSERVER_API_KEY=explicit" {
+		t.Fatalf("unexpected environment: %q", got)
 	}
 }
