@@ -64,10 +64,11 @@ tailscale funnel --bg 9888
 
 Then add `https://<computer>.<tailnet>.ts.net/mcp` as a custom connector:
 
-- **Claude:** Customize, Connectors, Add custom connector. Paste the contents of your token
-  file when the sign-in page asks for it.
-- **Mistral:** Connectors, Add Connector, Custom MCP Connector. Use
-  `Authorization: Bearer <token>`.
+- **Claude:** Customize, Connectors, Add custom connector.
+- **Mistral:** Connectors, New connector, Custom MCP Connector.
+
+A sign-in page opens. Paste the contents of your token file there. The token works only on
+that page, so do not add it to the connector as a key or header.
 
 ## Turn web access on and off
 

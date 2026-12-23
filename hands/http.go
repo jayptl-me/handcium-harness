@@ -33,6 +33,7 @@ var defaultAllowedRedirectHosts = []string{
 	"claude.ai",
 	"claude.com",
 	"chat.mistral.ai",
+	"callback.mistral.ai",
 	"chatgpt.com",
 }
 
@@ -45,7 +46,7 @@ type HTTPConfig struct {
 	// logins. Empty uses ~/.local/state/handcium-hands/oauth.json.
 	StorePath string
 	// AllowedRedirectHosts is the exact HTTPS host allowlist for OAuth return
-	// addresses. Empty uses claude.ai, claude.com, chat.mistral.ai, chatgpt.com.
+	// addresses. Empty uses defaultAllowedRedirectHosts.
 	AllowedRedirectHosts []string
 }
 

@@ -472,7 +472,7 @@ func TestOAuthRestartKeepsLogin(t *testing.T) {
 func TestOAuthRefreshRotatesAndReuseCancels(t *testing.T) {
 	secret := "refresh-secret-owner-token-123456"
 	base := startHTTPServer(t, HTTPConfig{Token: secret, PublicURL: "https://mac.tailnet.ts.net"})
-	res := fullLogin(t, base.URL, secret, "https://chat.mistral.ai/oauth/callback")
+	res := fullLogin(t, base.URL, secret, "https://callback.mistral.ai/v1/integrations_auth/oauth2_callback")
 
 	status, tok2 := refreshLogin(t, base.URL, res.ClientID, res.RefreshToken)
 	if status != http.StatusOK || tok2.AccessToken == "" || tok2.RefreshToken == "" {
