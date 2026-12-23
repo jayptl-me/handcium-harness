@@ -81,8 +81,9 @@ handcium-harness web off
 ```
 
 It turns itself off when the time is up. The three launchd files it starts belong in
-`~/.local/state/handcium-hands/web/`, not in `~/Library/LaunchAgents`, so nothing starts at
-login.
+`~/.local/state/handcium-hands/web/`, not in `~/Library/LaunchAgents`, so none of the three
+starts at login. Setup's own background service is separate: it is installed into
+`~/Library/LaunchAgents` and does start at login, keeping the loopback HTTP door alive.
 
 A connected chat can use one folder and read-only commands. Two settings in those files
 allow more:
