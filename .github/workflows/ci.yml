@@ -46,6 +46,29 @@ jobs:
             echo "$target"
             CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -o /dev/null ./cmd/handcium-harness
           done
+  desktop:
+    name: Desktop app / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: desktop/go.sum
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+      - working-directory: desktop
+        shell: bash
+        env:
+          CGO_LDFLAGS: ${{ runner.os == 'macOS' && '-framework UniformTypeIdentifiers' || '' }}
+        run: go build -mod=readonly -tags desktop,production,webkit2_41 -o "$RUNNER_TEMP/app" .
   govulncheck:
     name: Known vulnerabilities
     runs-on: ubuntu-latest
@@ -73,7 +96,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [test, build, govulncheck, gitleaks]
+    needs: [test, build, desktop, govulncheck, gitleaks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
