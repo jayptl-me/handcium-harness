@@ -60,10 +60,24 @@ func canonicalPath(p string) string {
 	return filepath.Clean(r)
 }
 
+// bridgeTokenNames are Handcium's own browser-bridge secrets. They are matched
+// by name as well as by folder, because the checkout that holds them can sit
+// anywhere and a folder list cannot cover every copy.
+var bridgeTokenNames = map[string]bool{
+	".bridge-token":    true,
+	"bridge-token.txt": true,
+}
+
+func isBridgeTokenFile(path string) bool {
+	return bridgeTokenNames[strings.ToLower(filepath.Base(canonicalPath(path)))]
+}
+
 func protectedPaths() []string {
 	h := homeDir()
 	raw := []string{
 		filepath.Join(h, ".local", "state", "handcium-hands"),
+		// Handcium's retired bridge tokens live beside its state.
+		filepath.Join(h, ".local", "state", "handcium"),
 		AllowPath(),
 		filepath.Join(h, ".config", "handcium-http-token"),
 		filepath.Join(h, ".config", "tunnel-client"),
@@ -94,6 +108,9 @@ func protectedPaths() []string {
 func IsProtectedPath(path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
+	}
+	if isBridgeTokenFile(path) {
+		return true
 	}
 	target := strings.ToLower(canonicalPath(path))
 	if target == "" {

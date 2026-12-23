@@ -555,3 +555,41 @@ func realTempDir(t *testing.T) string {
 	}
 	return dir
 }
+
+func TestBridgeTokenFilesAreProtected(t *testing.T) {
+	base := realTempDir(t)
+	home := filepath.Join(base, "home")
+	repo := filepath.Join(home, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "extension"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("HANDCIUM_ALLOW_PATH", "")
+	t.Setenv("HANDCIUM_STATE_PATH", filepath.Join(base, "state.json"))
+	t.Setenv("HANDCIUM_ROOTS", home)
+	t.Setenv("HANDCIUM_PROTECTED_PATHS", "")
+
+	ctx := WithContext(context.Background(), repo, "sess-bridge")
+	for _, p := range []string{
+		filepath.Join(repo, ".bridge-token"),
+		filepath.Join(repo, "extension", "bridge-token.txt"),
+	} {
+		if err := os.WriteFile(p, []byte("48-hex-value"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !IsProtectedPath(p) {
+			t.Fatalf("bridge token %q must be protected", p)
+		}
+		if res := ReadFile(ctx, p, 1, 10); res["ok"] != false {
+			t.Fatalf("read of %q = %v, want refused", p, res)
+		}
+	}
+
+	archived := filepath.Join(home, ".local", "state", "handcium", "retired-tokens", ".bridge-token.20260101T000000Z")
+	if !IsProtectedPath(archived) {
+		t.Fatalf("retired token %q must be protected", archived)
+	}
+	if plain := filepath.Join(repo, "bridge-token.md"); IsProtectedPath(plain) {
+		t.Fatalf("%q must stay readable", plain)
+	}
+}
