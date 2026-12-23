@@ -7,6 +7,9 @@ updates:
     groups:
       go:
         patterns: ['*']
+    ignore:
+      # chromedp chooses the version that fits it.
+      - dependency-name: github.com/chromedp/cdproto
   - package-ecosystem: github-actions
     directory: /
     schedule:
