@@ -4,7 +4,7 @@ A small desktop window around the same setup page as `handcium-harness setup`. I
 with Wails and uses the web view that comes with your system.
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
 wails build -clean
 ```
 
