@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,7 +31,87 @@ const (
 	oauthCodeTTL    = 5 * time.Minute
 	maxOAuthBody    = 16 << 10
 	maxMCPBody      = 1 << 20
+
+	oauthRateBurst   = 30
+	oauthRateWindow  = 5 * time.Minute
+	oauthRateMaxKeys = 1024
+	oauthRateIdle    = 10 * time.Minute
 )
+
+type oauthRateBucket struct {
+	tokens float64
+	last   time.Time
+}
+
+type oauthRateLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]*oauthRateBucket
+	burst   float64
+	rate    float64 // tokens per second
+}
+
+func newOAuthRateLimiter(burst int, per time.Duration) *oauthRateLimiter {
+	return &oauthRateLimiter{
+		buckets: make(map[string]*oauthRateBucket),
+		burst:   float64(burst),
+		rate:    float64(burst) / per.Seconds(),
+	}
+}
+
+func (l *oauthRateLimiter) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.buckets[key]
+	if b == nil {
+		if len(l.buckets) >= oauthRateMaxKeys {
+			for k, old := range l.buckets {
+				if now.Sub(old.last) >= oauthRateIdle {
+					delete(l.buckets, k)
+				}
+			}
+			for len(l.buckets) >= oauthRateMaxKeys {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, old := range l.buckets {
+					if oldestKey == "" || old.last.Before(oldestTime) {
+						oldestKey, oldestTime = k, old.last
+					}
+				}
+				delete(l.buckets, oldestKey)
+			}
+		}
+		b = &oauthRateBucket{tokens: l.burst, last: now}
+		l.buckets[key] = b
+	}
+	if elapsed := now.Sub(b.last).Seconds(); elapsed > 0 {
+		b.tokens += elapsed * l.rate
+		if b.tokens > l.burst {
+			b.tokens = l.burst
+		}
+		b.last = now
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// oauthCallerKey names the caller before approval: the registered OAuth client
+// id when the request carries one, otherwise the remote host.
+func oauthCallerKey(store *oauthStore, clientID string, r *http.Request) string {
+	clientID = strings.TrimSpace(clientID)
+	if clientID != "" {
+		if _, ok := store.getClient(clientID); ok {
+			return "client:" + clientID
+		}
+	}
+	addr := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return "host:" + host
+	}
+	return "host:" + addr
+}
 
 var defaultAllowedRedirectHosts = []string{
 	"claude.ai",
@@ -206,6 +288,8 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	}
 	store := newOAuthStore(hc.StorePath)
 	registerOAuthStore(store)
+	registerLimiter := newOAuthRateLimiter(oauthRateBurst, oauthRateWindow)
+	authorizeLimiter := newOAuthRateLimiter(oauthRateBurst, oauthRateWindow)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return srv
 	}, &mcp.StreamableHTTPOptions{
@@ -251,6 +335,11 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	})
 
 	mux.HandleFunc("POST /oauth/register", func(w http.ResponseWriter, r *http.Request) {
+		if !registerLimiter.allow(oauthCallerKey(store, "", r), time.Now()) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBody)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -298,14 +387,20 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	})
 
 	mux.HandleFunc("GET /oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		clientID := q.Get("client_id")
+		key := oauthCallerKey(store, clientID, r)
 		now := time.Now()
-		if store.approvalLocked(now) {
+		if !authorizeLimiter.allow(key, now) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
+		if store.approvalLocked(key, now) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(approvalLockDuration.Seconds())))
 			http.Error(w, "approval temporarily locked", http.StatusTooManyRequests)
 			return
 		}
-		q := r.URL.Query()
-		clientID := q.Get("client_id")
 		redirectURI := q.Get("redirect_uri")
 		challenge := q.Get("code_challenge")
 		if q.Get("response_type") != "code" ||
@@ -374,7 +469,14 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 			return
 		}
 		now := time.Now()
-		if store.approvalLocked(now) {
+		clientID := r.FormValue("client_id")
+		key := oauthCallerKey(store, clientID, r)
+		if !authorizeLimiter.allow(key, now) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
+		if store.approvalLocked(key, now) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(approvalLockDuration.Seconds())))
 			http.Error(w, "approval temporarily locked", http.StatusTooManyRequests)
 			return
@@ -384,7 +486,6 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 			http.Error(w, "invalid or expired CSRF token", http.StatusForbidden)
 			return
 		}
-		clientID := r.FormValue("client_id")
 		redirectURI := r.FormValue("redirect_uri")
 		challenge := r.FormValue("code_challenge")
 		challengeMethod := r.FormValue("code_challenge_method")
@@ -400,7 +501,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 		returnHost := redirectURL.Host
 		provided := strings.TrimSpace(r.FormValue("token"))
 		if subtle.ConstantTimeCompare([]byte(provided), []byte(hc.Token)) != 1 {
-			locked := store.recordApprovalFailure(now)
+			locked := store.recordApprovalFailure(key, now)
 			logLine(fmt.Sprintf("oauth approval failed: invalid passphrase client=%q id=%s host=%s", client.Name, clientID, returnHost))
 			if locked {
 				logLine(fmt.Sprintf("oauth approval locked for %s after %d failed attempts", approvalLockDuration, maxFailedApprovals))
@@ -411,7 +512,7 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 			return
 		}
-		store.clearApprovalFailures()
+		store.clearApprovalFailures(key)
 		store.markClientUsed(clientID, now)
 		code, err := randomToken(24)
 		if err != nil {

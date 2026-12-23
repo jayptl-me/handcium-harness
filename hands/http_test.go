@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func startHTTPServer(t *testing.T, hcfg HTTPConfig) *httptest.Server {
@@ -664,6 +665,120 @@ func TestOAuthApprovalLockout(t *testing.T) {
 	resp, _ := postAuthorize(t, base.URL, authorizeValues(clientID, redirect, challenge, "st", "unused-csrf", secret))
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("correct passphrase during lockout = %d, want 429", resp.StatusCode)
+	}
+}
+
+func TestOAuthCallerKeyUsesClientIDOrRemoteHost(t *testing.T) {
+	s := newOAuthStore(filepath.Join(t.TempDir(), "oauth.json"))
+	c, err := s.registerClient("Claude", []string{"https://claude.ai/cb"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "http://example.test/oauth/authorize", nil)
+	r.RemoteAddr = "203.0.113.5:54321"
+	if got := oauthCallerKey(s, c.ID, r); got != "client:"+c.ID {
+		t.Fatalf("registered client key = %q, want client:%s", got, c.ID)
+	}
+	if got := oauthCallerKey(s, "", r); got != "host:203.0.113.5" {
+		t.Fatalf("empty client key = %q, want host:203.0.113.5", got)
+	}
+	if got := oauthCallerKey(s, "not-registered", r); got != "host:203.0.113.5" {
+		t.Fatalf("unregistered client key = %q, want host:203.0.113.5", got)
+	}
+}
+
+func TestOAuthApprovalLockoutIsPerClient(t *testing.T) {
+	secret := "scoped-lockout-owner-token-123456"
+	base := startHTTPServer(t, HTTPConfig{Token: secret, PublicURL: "https://mac.tailnet.ts.net"})
+	redirect := "https://claude.ai/api/mcp/auth_callback"
+	stranger := registerClient(t, base.URL, redirect, "Stranger")
+	victim := registerClient(t, base.URL, redirect, "Claude Web")
+	challenge := pkceS256("scoped-lockout-verifier-123456")
+
+	for i := 0; i < maxFailedApprovals; i++ {
+		csrf, _ := authorizePage(t, base.URL, stranger, redirect, challenge, "st")
+		resp, _ := postAuthorize(t, base.URL, authorizeValues(stranger, redirect, challenge, "st", csrf, "wrong-secret-"+string(rune('A'+i))))
+		if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("wrong attempt %d = %d", i+1, resp.StatusCode)
+		}
+	}
+	// Correct passphrase for the stranger is refused while its approval is locked.
+	resp, _ := postAuthorize(t, base.URL, authorizeValues(stranger, redirect, challenge, "st", "unused-csrf", secret))
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("stranger during own lockout = %d, want 429", resp.StatusCode)
+	}
+	// Another client's approval still works with the correct passphrase.
+	csrf, _ := authorizePage(t, base.URL, victim, redirect, challenge, "st")
+	resp, body := postAuthorize(t, base.URL, authorizeValues(victim, redirect, challenge, "st", csrf, secret))
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("other client during stranger lockout = %d body=%s, want 302", resp.StatusCode, body)
+	}
+}
+
+func TestOAuthEndpointsRateLimited(t *testing.T) {
+	secret := "ratelimit-secret-owner-token-123456"
+	redirect := "https://claude.ai/api/mcp/auth_callback"
+
+	// Registration is rate limited per host, and trips only past the limit.
+	// Bad redirect URIs avoid the store fsync but still count against the limit.
+	regBase := startHTTPServer(t, HTTPConfig{Token: secret, PublicURL: "https://mac.tailnet.ts.net"})
+	for i := 0; i < oauthRateBurst; i++ {
+		if code := registerStatus(t, regBase.URL, "http://evil.example/cb"); code != http.StatusBadRequest {
+			t.Fatalf("register %d = %d, want 400 under limit", i+1, code)
+		}
+	}
+	data, _ := json.Marshal(map[string]any{"redirect_uris": []string{redirect}})
+	over, err := http.Post(regBase.URL+"/oauth/register", "application/json", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overBody, _ := io.ReadAll(over.Body)
+	_ = over.Body.Close()
+	if over.StatusCode != http.StatusTooManyRequests || strings.Contains(string(overBody), "<html") || !strings.Contains(string(overBody), "too many requests") {
+		t.Fatalf("register over limit = %d body=%s, want plain 429", over.StatusCode, overBody)
+	}
+
+	// Authorization page and submit share a bucket keyed by the caller.
+	base := startHTTPServer(t, HTTPConfig{Token: secret, PublicURL: "https://mac.tailnet.ts.net"})
+	clientID := registerClient(t, base.URL, redirect, "Claude Web")
+	challenge := pkceS256("ratelimit-verifier-string-123456")
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {redirect},
+		"state":                 {"st"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+	}
+	for i := 0; i < oauthRateBurst; i++ {
+		resp, err := http.Get(base.URL + "/oauth/authorize?" + q.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("authorize page %d = %d, want 200", i+1, resp.StatusCode)
+		}
+	}
+	authorizeOver, err := http.Get(base.URL + "/oauth/authorize?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizeBody, _ := io.ReadAll(authorizeOver.Body)
+	_ = authorizeOver.Body.Close()
+	if authorizeOver.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(authorizeBody), "too many requests") {
+		t.Fatalf("authorize over limit = %d body=%s, want plain 429", authorizeOver.StatusCode, authorizeBody)
+	}
+	postOver, postBody := postAuthorize(t, base.URL, authorizeValues(clientID, redirect, challenge, "st", "unused-csrf", secret))
+	if postOver.StatusCode != http.StatusTooManyRequests || !strings.Contains(postBody, "too many requests") {
+		t.Fatalf("authorize submit over limit = %d body=%s, want plain 429", postOver.StatusCode, postBody)
+	}
+
+	// A normal single sign-in never trips either limit.
+	normal := startHTTPServer(t, HTTPConfig{Token: secret, PublicURL: "https://mac.tailnet.ts.net"})
+	res := fullLogin(t, normal.URL, secret, redirect)
+	if res.AccessToken == "" || res.RefreshToken == "" {
+		t.Fatal("normal sign-in failed under rate limits")
 	}
 }
 

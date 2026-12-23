@@ -3,6 +3,7 @@ package hands
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -165,24 +166,48 @@ func TestOAuthDefaultStoreListAndRevoke(t *testing.T) {
 func TestOAuthStoreApprovalLockoutWindow(t *testing.T) {
 	s := newOAuthStore(filepath.Join(t.TempDir(), "oauth.json"))
 	now := time.Now()
+	const key = "client:caller-a"
 	for i := 0; i < maxFailedApprovals-1; i++ {
-		if locked := s.recordApprovalFailure(now); locked {
+		if locked := s.recordApprovalFailure(key, now); locked {
 			t.Fatalf("locked early at attempt %d", i+1)
 		}
 	}
 	// Old failures fall out of the 15-minute window.
 	now = now.Add(approvalFailureWindow + time.Second)
-	if locked := s.recordApprovalFailure(now); locked {
+	if locked := s.recordApprovalFailure(key, now); locked {
 		t.Fatal("locked after old failures expired")
 	}
 	for i := 0; i < maxFailedApprovals-1; i++ {
-		s.recordApprovalFailure(now.Add(time.Duration(i) * time.Second))
+		s.recordApprovalFailure(key, now.Add(time.Duration(i)*time.Second))
 	}
-	if !s.approvalLocked(now.Add(time.Duration(maxFailedApprovals) * time.Second)) {
+	if !s.approvalLocked(key, now.Add(time.Duration(maxFailedApprovals)*time.Second)) {
 		t.Fatal("approval not locked after 10 failures")
 	}
-	if s.approvalLocked(now.Add(approvalFailureWindow + approvalLockDuration + time.Minute)) {
+	if s.approvalLocked(key, now.Add(approvalFailureWindow+approvalLockDuration+time.Minute)) {
 		t.Fatal("approval still locked after lock expired")
+	}
+}
+
+func TestOAuthStoreApprovalLockoutScopedToCaller(t *testing.T) {
+	s := newOAuthStore(filepath.Join(t.TempDir(), "oauth.json"))
+	now := time.Now()
+	for i := 0; i < maxFailedApprovals; i++ {
+		if locked := s.recordApprovalFailure("client:attacker", now.Add(time.Duration(i)*time.Second)); locked != (i == maxFailedApprovals-1) {
+			t.Fatalf("attempt %d locked=%v", i+1, locked)
+		}
+	}
+	if !s.approvalLocked("client:attacker", now.Add(10*time.Second)) {
+		t.Fatal("caller not locked after 10 failures")
+	}
+	if s.approvalLocked("client:victim", now.Add(10*time.Second)) {
+		t.Fatal("another client was locked by the attacker's failures")
+	}
+	if s.approvalLocked("host:198.51.100.7", now.Add(10*time.Second)) {
+		t.Fatal("another host was locked by the attacker's failures")
+	}
+	s.clearApprovalFailures("client:attacker")
+	if s.approvalLocked("client:attacker", now.Add(10*time.Second)) {
+		t.Fatal("cleared approval failures still locked")
 	}
 }
 
@@ -218,5 +243,24 @@ func TestOAuthPendingApprovalsAreCapped(t *testing.T) {
 	}
 	if len(s.csrf) > maxPendingApprovals {
 		t.Fatalf("%d pending approvals kept", len(s.csrf))
+	}
+}
+
+func TestOAuthApprovalFailuresSweptAtCap(t *testing.T) {
+	s := newOAuthStore(filepath.Join(t.TempDir(), "oauth.json"))
+	now := time.Now()
+	// Old failures from many callers, none of them locked.
+	stale := now.Add(-2 * approvalFailureWindow)
+	for i := 0; i < maxApprovalCallers+50; i++ {
+		s.recordApprovalFailure("host:10.0."+strconv.Itoa(i/256)+"."+strconv.Itoa(i%256), stale)
+	}
+	if len(s.approvals) < maxApprovalCallers {
+		t.Fatalf("approvals = %d, expected the map to have filled", len(s.approvals))
+	}
+	// A new caller past the cap forces a sweep; stale records go, so the map
+	// does not keep growing.
+	s.recordApprovalFailure("host:203.0.113.9", now)
+	if len(s.approvals) > maxApprovalCallers {
+		t.Fatalf("approvals after sweep = %d, want at most %d", len(s.approvals), maxApprovalCallers)
 	}
 }

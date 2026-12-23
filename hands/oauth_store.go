@@ -23,6 +23,7 @@ const (
 	maxPendingApprovals   = 1000
 	maxOldRefreshHashes   = 200
 	maxFailedApprovals    = 10
+	maxApprovalCallers    = 1024
 	approvalFailureWindow = 15 * time.Minute
 	approvalLockDuration  = 15 * time.Minute
 )
@@ -84,16 +85,20 @@ type oauthState struct {
 	Logins  []oauthLogin  `json:"logins"`
 }
 
-type oauthStore struct {
-	mu          sync.Mutex
-	path        string
-	clients     map[string]oauthClient
-	codes       map[string]oauthAuthCode // keyed by SHA-256 hash of the code
-	logins      map[string]oauthLogin
-	csrf        map[string]time.Time // keyed by SHA-256 hash of the CSRF value
+type approvalAttempts struct {
 	failures    []time.Time
 	lockedUntil time.Time
-	stamp       string // size and time of the file last read or written
+}
+
+type oauthStore struct {
+	mu        sync.Mutex
+	path      string
+	clients   map[string]oauthClient
+	codes     map[string]oauthAuthCode // keyed by SHA-256 hash of the code
+	logins    map[string]oauthLogin
+	csrf      map[string]time.Time // keyed by SHA-256 hash of the CSRF value
+	approvals map[string]*approvalAttempts
+	stamp     string // size and time of the file last read or written
 }
 
 func defaultOAuthStorePath() string {
@@ -111,11 +116,12 @@ func newOAuthStore(path string) *oauthStore {
 	}
 	path = expandUser(path)
 	s := &oauthStore{
-		path:    path,
-		clients: make(map[string]oauthClient),
-		codes:   make(map[string]oauthAuthCode),
-		logins:  make(map[string]oauthLogin),
-		csrf:    make(map[string]time.Time),
+		path:      path,
+		clients:   make(map[string]oauthClient),
+		codes:     make(map[string]oauthAuthCode),
+		logins:    make(map[string]oauthLogin),
+		csrf:      make(map[string]time.Time),
+		approvals: make(map[string]*approvalAttempts),
 	}
 	s.load()
 	return s
@@ -544,47 +550,84 @@ func (s *oauthStore) validToken(tok string, now time.Time) bool {
 	return false
 }
 
-func (s *oauthStore) approvalLocked(now time.Time) bool {
+func (s *oauthStore) approvalLocked(key string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.lockedUntil.IsZero() {
+	a := s.approvals[key]
+	if a == nil || a.lockedUntil.IsZero() {
 		return false
 	}
-	if now.Before(s.lockedUntil) {
+	if now.Before(a.lockedUntil) {
 		return true
 	}
-	s.lockedUntil = time.Time{}
-	s.failures = nil
+	delete(s.approvals, key)
 	return false
 }
 
-func (s *oauthStore) recordApprovalFailure(now time.Time) bool {
+func (s *oauthStore) recordApprovalFailure(key string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.lockedUntil.IsZero() && now.Before(s.lockedUntil) {
-		return true
+	a := s.approvals[key]
+	if a == nil {
+		if len(s.approvals) >= maxApprovalCallers {
+			s.sweepApprovalsLocked(now)
+		}
+		a = &approvalAttempts{}
+		s.approvals[key] = a
+	}
+	if !a.lockedUntil.IsZero() {
+		if now.Before(a.lockedUntil) {
+			return true
+		}
+		a.lockedUntil = time.Time{}
+		a.failures = nil
 	}
 	cutoff := now.Add(-approvalFailureWindow)
-	kept := s.failures[:0]
-	for _, t := range s.failures {
+	kept := a.failures[:0]
+	for _, t := range a.failures {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
 	}
-	s.failures = append(kept, now)
-	if len(s.failures) >= maxFailedApprovals {
-		s.lockedUntil = now.Add(approvalLockDuration)
-		s.failures = nil
+	a.failures = append(kept, now)
+	if len(a.failures) >= maxFailedApprovals {
+		a.lockedUntil = now.Add(approvalLockDuration)
+		a.failures = nil
 		return true
 	}
 	return false
 }
 
-func (s *oauthStore) clearApprovalFailures() {
+// sweepApprovalsLocked drops per-caller records that no longer hold a live
+// lock or a failure inside the window, so distinct callers cannot grow the map
+// without bound.
+func (s *oauthStore) sweepApprovalsLocked(now time.Time) {
+	cutoff := now.Add(-approvalFailureWindow)
+	for key, a := range s.approvals {
+		if a == nil {
+			delete(s.approvals, key)
+			continue
+		}
+		if !a.lockedUntil.IsZero() && now.Before(a.lockedUntil) {
+			continue
+		}
+		live := false
+		for _, t := range a.failures {
+			if t.After(cutoff) {
+				live = true
+				break
+			}
+		}
+		if !live {
+			delete(s.approvals, key)
+		}
+	}
+}
+
+func (s *oauthStore) clearApprovalFailures(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.failures = nil
-	s.lockedUntil = time.Time{}
+	delete(s.approvals, key)
 }
 
 func (s *oauthStore) listLogins() []LoginInfo {
