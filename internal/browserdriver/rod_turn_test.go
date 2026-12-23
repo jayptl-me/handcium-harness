@@ -51,8 +51,8 @@ func rodTurnSite(home string) *sites.Site {
 	settleS := 0.05
 	hardS := 45.0
 	return &sites.Site{
-		ID:   "rod-fixture",
-		Home: home,
+		ID:       "rod-fixture",
+		Home:     home,
 		Composer: `document.querySelector('#composer')`,
 		Sample: `JSON.stringify((() => {
   const c = __COMPOSER__;
@@ -109,7 +109,7 @@ func rodTurnSite(home string) *sites.Site {
 	}
 }
 
-// Full turn contract against the real rod driver (PLAN §5 step 2):
+// Full turn contract against the real rod driver:
 // Open → Ask → Wait → done, through turn's own algorithm, with the fixture
 // Site's real Sample/Type/Send/Record JS evaluated in a headless Chromium.
 func TestRodTurnOpenAskWaitCompletes(t *testing.T) {
@@ -136,7 +136,7 @@ func TestRodTurnOpenAskWaitCompletes(t *testing.T) {
 	}
 }
 
-// The §3.3 long-turn proof against the real driver: a 21s stream is a turn
+// The long-turn proof against the real driver: a 21s stream is a turn
 // past the 20s asleep threshold, and with the driver's mandatory
 // BridgePollers/BridgeAsleepNote wiring it ends completed, never
 // bridge_asleep.
@@ -169,9 +169,9 @@ func TestRodLongTurnStaysAwake(t *testing.T) {
 	}
 }
 
-// Negative control for the §3.3 guard: put back handcium's own unwired
-// defaults (nil pollers, empty note) after Start — exactly the state a
-// plugin that forgot the wiring would leave — and the same long turn must
+// Negative control for the guard: put back handcium's own unwired
+// defaults (nil pollers, empty note) after Start, exactly the state a
+// plugin that forgot the wiring would leave, and the same long turn must
 // return bridge_asleep at ~20s, before its 30s stream can finish. This is
 // what makes TestRodLongTurnStaysAwake able to fail.
 func TestRodLongTurnAsleepWithoutWiring(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jayptl-me/handcium-harness/turn"
 	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
+	"github.com/jayptl-me/handcium-harness/turn"
 )
 
 // rodFixturePage is the tiny local page the rod driver is proved against.
@@ -51,7 +51,7 @@ func startRod(t *testing.T, profile string) *browserdriver.Rod {
 	return b
 }
 
-// Headless rod end-to-end (PLAN §5 step 2, first real driver): Claim a page
+// Headless rod end-to-end (first real driver): Claim a page
 // from the fixture server, Eval returns the page value as exact JSON text,
 // one raw CDP command (Runtime.evaluate) returns its result member, and
 // Reload lands cleanly. Stop is exercised by the cleanup.
@@ -112,9 +112,9 @@ func TestRodHeadlessEvalCDPReload(t *testing.T) {
 	}
 }
 
-// Profile persistence (PLAN §5 step 3, first half): the fixture stamps a
+// Profile persistence: the fixture stamps a
 // cookie and a localStorage value; Stop; restart rod on the SAME profile
-// dir; both must be back. This is the rod round-trip only — SIGKILL
+// dir; both must be back. This is the rod round-trip only: SIGKILL
 // dirty-shutdown / lock recovery stays in later units.
 func TestRodProfilePersistence(t *testing.T) {
 	_ = findChromedpExecutableForTest(t)

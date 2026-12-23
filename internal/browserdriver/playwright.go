@@ -16,11 +16,11 @@ import (
 	playwright "github.com/mxschmitt/playwright-go"
 )
 
-// Playwright is the THIRD real driver (Unit 5, PLAN.md §3.1): playwright-go
+// Playwright is the THIRD real driver: playwright-go
 // (module github.com/mxschmitt/playwright-go, the canonical home since the
-// playwright-community rename — the old import path no longer resolves)
+// playwright-community rename: the old import path no longer resolves)
 // behind the same Browser seam as rod and the stub, labelled best-effort
-// (PLAN.md §3.1, D14) until this file proves its raw-CDP parity.
+// until this file proves its raw-CDP parity.
 //
 // Parity target is exactly what the reused handcium code sends over
 // turn.Tab.CDP: Input.insertText (turn.typeByCDP), Input.dispatchKeyEvent
@@ -35,31 +35,31 @@ import (
 //   - Eval() is Runtime.evaluate over the same session (returnByValue +
 //     awaitPromise), NOT Page.Evaluate: an arbitrary page expression script
 //     is evaluated as-is, a string result comes back verbatim as JSON text,
-//     any other value is marshalled, and a JS exception is an error — never
+//     any other value is marshalled, and a JS exception is an error, never
 //     a fabricated "{}" (rod's Eval has the same contract);
 //   - Reload() is playwright's page reload (location.reload semantics,
 //     like rod's), while raw CDP "Page.reload" stays available through CDP.
 //
 // The browser is launched with launchPersistentContext on the plugin
 // profile dir (never storageState, never a user's real profile), so
-// cookies/localStorage persist across Stop/restart on the same dir
-// (PLAN.md §3.4), and turn.BridgePollers/BridgeAsleepNote are wired
-// "awake" at Start (PLAN.md §3.3), restored at Stop.
+// cookies/localStorage persist across Stop/restart on the same dir,
+// and turn.BridgePollers/BridgeAsleepNote are wired
+// "awake" at Start, restored at Stop.
 //
 // Install: playwright-go needs its Node driver plus a browser binary
 // before Run() works. Start therefore calls playwright.Install (driver +
-// chromium, into the user's ms-playwright caches) once per Start — the
-// cli skips what is already installed — mirroring rod downloading its
+// chromium, into the user's ms-playwright caches) once per Start: the
+// cli skips what is already installed, mirroring rod downloading its
 // Chromium on first launch. When the bundled-browser launch fails, Start
 // retries once with a cached Chromium it can find (a ms-playwright cache
 // or rod's cache): whether the driver accepts a non-bundled executable at
-// all is measured on the VM, not assumed (see RECEIPT.md Unit 5).
+// all is measured on the VM, not assumed.
 //
-// Unit 7 build alignment: this bundled Chromium is the ONE binary all
-// three drivers launch (rod via launcher.Bin, chromedp via ExecPath —
+// Build alignment: this bundled Chromium is the ONE binary all
+// three drivers launch (rod via launcher.Bin, chromedp via ExecPath:
 // see alignedChromiumPath below), so a profile's cookie store stays
 // readable across a driver switch instead of being lost on the
-// playwright(156) → rod(128) downgrade measured in Unit 6.
+// playwright(156) → rod(128) downgrade measured in tests.
 //
 // Known playwright-go limits (honest gaps, D14): its operations take no
 // Go context, so ctx is honoured by pre-check only, never mid-operation;
@@ -70,14 +70,14 @@ type Playwright struct {
 	started bool
 	headed  bool
 	exePath string
-	// resolvedExec is the executable Start actually launched (Unit 7
+	// resolvedExec is the executable Start actually launched (see
 	// build alignment: usually the shared aligned Chromium).
 	resolvedExec string
-	pw      *playwright.Playwright
-	ctx     playwright.BrowserContext
-	nextID  int
-	tabs    map[int]*playwrightTab
-	prev    *bridgePrev
+	pw           *playwright.Playwright
+	ctx          playwright.BrowserContext
+	nextID       int
+	tabs         map[int]*playwrightTab
+	prev         *bridgePrev
 }
 
 // bridgePrev is the saved turn bridge seams, restored at Stop. It lives
@@ -93,7 +93,7 @@ type PlaywrightOption func(*Playwright)
 
 // WithExecutablePath points the driver at a specific Chromium executable
 // instead of playwright's bundled one. Playwright warns non-bundled paths
-// are at the user's risk; the VM proves whether it works (Unit 5 receipt).
+// are at the user's risk; the VM proves whether it works.
 func WithExecutablePath(path string) PlaywrightOption {
 	return func(p *Playwright) { p.exePath = path }
 }
@@ -173,13 +173,13 @@ func (p *Playwright) runDriverLocked() (*playwright.Playwright, error) {
 
 // launchLocked launches the persistent context on the profile dir. An
 // explicit executable is used directly; otherwise playwright's default
-// bundled launch is used (Unit 7 alignment: the bundled build — full
+// bundled launch is used (the bundled build: full
 // Chromium headed, its same-version headless-shell sibling headless).
 // Forcing the full binary via ExecutablePath was measured on the VM to
 // break leg 2's localStorage read-back (chromedp-written profile reads
 // ls="" under playwright-full, cookie equal; controls in
 // alignment_controls_test.go pass), while the default bundled launch
-// reads it back — so alignment here is same build/version everywhere,
+// reads it back, so alignment here is same build/version everywhere,
 // with rod/chromedp pointed at playwright's bundled full executable.
 // On failure, a cached Chromium (ms-playwright or rod) is retried
 // once; the fallback is recorded in the error if both fail.
@@ -246,14 +246,14 @@ func findCachedChromium() string {
 	return findRodChromium()
 }
 
-// ---- Unit 7: one aligned Chromium for every driver -------------------------
+// ---- one aligned Chromium for every driver -------------------------
 //
-// Unit 6 measured the failure this fixes: a profile written by
+// The failure this fixes: a profile written by
 // playwright's bundled Chromium (Chrome for Testing 156.0.8078.4,
 // chromium-1248) reopened by rod's own downloaded Chromium 128 reads
 // the persistent cookie back empty (localStorage survives). The fix is
 // build alignment, not re-login: every driver launches playwright's
-// bundled build, resolved in this one place — rod and chromedp via
+// bundled build, resolved in this one place: rod and chromedp via
 // the bundled full executable, playwright itself via its default
 // bundled launch (headless: the same build's headless-shell binary;
 // forcing the full binary there was measured to lose localStorage on
@@ -265,11 +265,11 @@ func findCachedChromium() string {
 // so the choice tracks the pinned playwright-go version instead of
 // whatever else happens to share the cache (a glob-highest pick could
 // land on a stale chromium-1255 another lane installed). Once a
-// Playwright driver has Run, its Chromium.ExecutablePath() — the same
-// file — is remembered and wins. "" when no bundled Chromium is
+// Playwright driver has Run, its Chromium.ExecutablePath(), the same
+// file, is remembered and wins. "" when no bundled Chromium is
 // installed yet; callers then keep their previous behaviour (rod
 // downloads its own, chromedp discovers, playwright launches bundled),
-// which is NOT aligned — installing playwright's browser once (any
+// which is NOT aligned: installing playwright's browser once (any
 // Playwright Start) makes the aligned path resolvable from then on.
 var alignedChromium struct {
 	mu   sync.Mutex
@@ -357,11 +357,11 @@ func playwrightBundledHeadlessShell() string {
 // alignedChromiumFor resolves the shared binary for a launch of the
 // given headedness: headed → the bundled full Chromium; headless →
 // its headless-shell sibling (falling back to the full binary when no
-// shell is installed). Unit 7 measured why the headedness matters at
+// shell is installed). Tests showed why the headedness matters at
 // the aligned 156 build: a profile written by the FULL binary carries
 // localStorage in the new Default/LocalStorage file, which
 // playwright's headless (shell) launch cannot read (ls="" with the
-// cookie equal, leg 2) — while the shell binary writes the legacy
+// cookie equal), while the shell binary writes the legacy
 // LevelDB store every driver reads. Playwright's own default launch
 // already picks shell/full exactly this way; rod and chromedp now
 // match it through this one resolver.
@@ -417,8 +417,8 @@ func (p *Playwright) ExecutablePath() string {
 	return p.resolvedExec
 }
 
-// wireBridgesLocked wires turn.BridgePollers/BridgeAsleepNote "awake"
-// (PLAN §3.3), remembering previous values for Stop. Caller holds p.mu.
+// wireBridgesLocked wires turn.BridgePollers/BridgeAsleepNote "awake",
+// remembering previous values for Stop. Caller holds p.mu.
 func (p *Playwright) wireBridgesLocked() {
 	p.prev = &bridgePrev{pollers: turn.BridgePollers, note: turn.BridgeAsleepNote}
 	turn.BridgeAsleepNote = func() string { return "" }
@@ -438,7 +438,7 @@ func (p *Playwright) wireBridgesLocked() {
 // Stop closes the persistent context gracefully (so cookies/localStorage
 // flush to the profile), stops the playwright driver, and restores the
 // bridge seams. The profile dir is kept: logins persist across a restart
-// on the same dir (§3.4). Stopping a never-started driver is an error.
+// on the same dir. Stopping a never-started driver is an error.
 func (p *Playwright) Stop() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -483,7 +483,7 @@ func (p *Playwright) Headed() bool {
 
 var errPlaywrightNotStarted = errors.New("browserdriver: playwright not started")
 
-// ---- turn.Driver: faked window semantics (PLAN.md §3.1) --------------------
+// ---- turn.Driver: faked window semantics --------------------
 
 // EnsureWindow fakes the window: there is exactly one implicit window (0).
 func (p *Playwright) EnsureWindow(ctx context.Context) (int, error) {
@@ -539,7 +539,7 @@ func (p *Playwright) Claim(ctx context.Context, url string, active bool, windowI
 }
 
 // ActivateTab is a faked no-op: the playwright driver has no windows to
-// activate (PLAN.md §3.1 faked window semantics, same as rod).
+// activate (faked window semantics, same as rod).
 func (p *Playwright) ActivateTab(ctx context.Context, tabID int) error {
 	return ctx.Err()
 }
@@ -746,7 +746,7 @@ func playwrightExceptionText(exc any) string {
 // reply is a map, else the reply itself; an empty result yields nil,
 // exactly as rod's wrapper and tabdriver do). This is the path proven
 // for Input.insertText, Input.dispatchKeyEvent, Input.dispatchMouseEvent,
-// Page.reload and Runtime.evaluate (Unit 5 tests).
+// Page.reload and Runtime.evaluate.
 func (t *playwrightTab) CDP(ctx context.Context, method string, params map[string]any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

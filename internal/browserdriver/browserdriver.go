@@ -1,5 +1,5 @@
 // Package browserdriver is the seam between the handcium agent core and a
-// real browser the harness plugin owns (PLAN.md §3.1–3.3).
+// real browser the harness plugin owns.
 //
 // A Browser owns one long-lived browser process keyed to a single profile
 // directory and vends a turn.Driver. The turn.Driver interface is
@@ -22,12 +22,12 @@ import (
 )
 
 // Browser is one plugin-owned browser driver instance. Start launches (or
-// attaches to) the long-lived browser process; Stop ends it — except on a
-// detached driver (PLAN §3.2), where Stop/StopForeground end only this
+// attaches to) the long-lived browser process; Stop ends it, except on a
+// detached driver, where Stop/StopForeground end only this
 // process's client and Shutdown ends the browser. Driver()
 // returns the turn.Driver view of the started browser. ProfileDir is the
 // single profile directory every driver shares, so logins survive a driver
-// switch (PLAN.md §3.4; per D13 this is a hypothesis under test, not fact).
+// switch.
 type Browser interface {
 	Start(ctx context.Context, headed bool) error
 	Stop() error

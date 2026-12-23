@@ -516,11 +516,11 @@ func AsleepNote() string {
 	}
 	m, isMap := health.(map[string]any)
 	if health == Unreadable || !isMap {
-		return " — " + squatterSuffix
+		return ": " + squatterSuffix
 	}
 	count, ok := Count(m["pollers"])
 	if !ok {
-		return " — " + squatterSuffix
+		return ": " + squatterSuffix
 	}
 	if count > 0 {
 		return ""
@@ -531,7 +531,7 @@ func AsleepNote() string {
 	} else if f, isFloat := m["last_poll_seconds_ago"].(float64); isFloat {
 		waited = fmt.Sprintf(", last poll %.0fs ago", f)
 	}
-	return fmt.Sprintf(" — the browser's background worker is asleep (nothing is polling%s); bring the browser to the front and run it again", waited)
+	return fmt.Sprintf(": the browser's background worker is asleep (nothing is polling%s); bring the browser to the front and run it again", waited)
 }
 
 // ---- Tab -----------------------------------------------------------------

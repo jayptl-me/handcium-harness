@@ -13,9 +13,9 @@ import (
 )
 
 // Stub is the ONE concrete browser driver for UNIT 1: a fake page store, no
-// real browser. It exists to prove the seam — the int-ID registry, the
+// real browser. It exists to prove the seam: the int-ID registry, the
 // faked window semantics, the turn.Tab/models.Tab adapters, and the
-// BridgePollers wiring (PLAN.md §3.1–3.3) — against turn's real algorithm.
+// BridgePollers wiring, against turn's real algorithm.
 // The real drivers (rod, the user's Chrome via chromedp, playwright-go)
 // land behind this same Browser interface in later units.
 type Stub struct {
@@ -57,7 +57,7 @@ func NewStub(profileDir string, opts ...Option) *Stub {
 }
 
 // Start marks the browser alive and wires turn.BridgePollers /
-// turn.BridgeAsleepNote to this stub (PLAN.md §3.3: unwired, every long
+// turn.BridgeAsleepNote to this stub (unwired, every long
 // turn returns bridge_asleep after ~20s). The previous values are saved
 // and restored by Stop. A second Start is an error.
 func (s *Stub) Start(ctx context.Context, headed bool) error {
@@ -113,7 +113,7 @@ func (s *Stub) Driver() turn.Driver { return s }
 func (s *Stub) ProfileDir() string { return s.profile }
 
 // Headed reports whether Start was called headed. The cross-restart
-// continuity test (§3.2) uses it later; the stub keeps it honest now.
+// continuity test uses it later; the stub keeps it honest now.
 func (s *Stub) Headed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -124,7 +124,7 @@ var (
 	errNotStarted = errors.New("browserdriver: stub not started")
 )
 
-// ---- turn.Driver: faked window semantics (PLAN.md §3.1) --------------------
+// ---- turn.Driver: faked window semantics --------------------
 
 // EnsureWindow fakes the window: there is exactly one implicit window (0).
 func (s *Stub) EnsureWindow(ctx context.Context) (int, error) {
@@ -214,17 +214,17 @@ func (s *Stub) TidyWindows(ctx context.Context) error { return ctx.Err() }
 // ---- turn.Tab: the fake page store ------------------------------------------
 
 type stubTab struct {
-	mu        sync.Mutex
-	id        int
-	url       string
-	draft     string
-	before    int
+	mu         sync.Mutex
+	id         int
+	url        string
+	draft      string
+	before     int
 	assistants int
-	text      string
-	answer    string
-	sentAt    time.Time
-	streamFor time.Duration
-	streamN   int
+	text       string
+	answer     string
+	sentAt     time.Time
+	streamFor  time.Duration
+	streamN    int
 }
 
 // ID is the registry int id.
@@ -326,7 +326,7 @@ func (t *stubTab) sampleJSONLocked() string {
 }
 
 // recordJSONLocked renders the fixture record: ok=false before Send (no
-// answer yet), then the finished answer with status "done" — which the
+// answer yet), then the finished answer with status "done", which the
 // fixture site's DoneFunc accepts only paired with ok=true.
 func (t *stubTab) recordJSONLocked() string {
 	if t.sentAt.IsZero() {
@@ -350,7 +350,7 @@ func marshalJSON(v any) string {
 
 // typedText reads the typed draft out of the FIXTURE_TYPE script: the turn
 // engine inlines __TEXT__ as a JSON string literal, which the stub decodes
-// back — the same bytes a real page would receive.
+// back: the same bytes a real page would receive.
 func typedText(script string) string {
 	i := strings.Index(script, "FIXTURE_TYPE")
 	if i < 0 {
@@ -403,7 +403,7 @@ func AsModelsTab(ctx context.Context, tab turn.Tab) interface {
 
 // Compile-time seam checks.
 var (
-	_ Browser    = (*Stub)(nil)
+	_ Browser     = (*Stub)(nil)
 	_ turn.Driver = (*Stub)(nil)
-	_ turn.Tab   = (*stubTab)(nil)
+	_ turn.Tab    = (*stubTab)(nil)
 )

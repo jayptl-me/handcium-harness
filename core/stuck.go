@@ -178,7 +178,7 @@ func Text(data map[string]any) string {
 	attempts, _ := data["attempts"].(float64)
 	head := fmt.Sprintf("%s for %ds, %d attempt(s)", mark, AgeS(data), int(attempts))
 	if why, has := data["why"].(string); has && why != "" {
-		head += " — " + why
+		head += ": " + why
 	}
 	lines := []string{head}
 	steps, _ := data["steps"].([]any)

@@ -16,33 +16,33 @@ import (
 	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 )
 
-// Unit 3 (PLAN §3.2 blocker, D11): a LONG-LIVED DETACHED browser that
+// A LONG-LIVED DETACHED browser that
 // survives the agent process exiting, with a durable tab registry, so the
 // per-turn processes T3 spawns keep chat context. The rod driver's
-// in-process Start/Stop (Unit 2) ends the browser with the process; these
+// in-process Start/Stop ends the browser with the process; these
 // tests prove the detached mode instead:
 //
 //   - helper process A starts detached, opens the fixture page, writes
 //     in-memory page state, and EXITS without stopping the browser;
 //   - helper process B (a fresh process, like the next ACP turn) attaches
 //     via the persisted files and reads the same in-memory state back from
-//     the same tab — proof it reattached to the live page, not a restart;
+//     the same tab: proof it reattached to the live page, not a restart;
 //   - a second AttachExisting while running reuses the same browser
-//     (same control URL, same pid — no duplicate launch);
+//     (same control URL, same pid: no duplicate launch);
 //   - StopForeground / Stop (detached) never kill the browser; only the
 //     explicit Shutdown does, and it removes the persisted state files.
 
 const (
-	unit3HelperModeEnv  = "HANDCIUM_UNIT3_HELPER_MODE"
-	unit3ProfileEnv     = "HANDCIUM_UNIT3_PROFILE"
-	unit3URLEnv         = "HANDCIUM_UNIT3_URL"
-	unit3TabIDEnv       = "HANDCIUM_UNIT3_TAB_ID"
-	unit3OutEnv         = "HANDCIUM_UNIT3_OUT"
-	unit3DetachedFile   = "handcium-detached.json"
-	unit3RegistryFile   = "handcium-tabs.json"
-	unit3FixtureMemVal  = "A-state"
-	unit3FixtureSetJS   = `JSON.stringify({mem:(window.__unit3="A-state"), ls:(localStorage.setItem("unit3","A-state"),"A-state")})`
-	unit3FixtureReadJS  = `JSON.stringify({mem:(window.__unit3||""), ls:(localStorage.getItem("unit3")||"")})`
+	unit3HelperModeEnv = "HANDCIUM_UNIT3_HELPER_MODE"
+	unit3ProfileEnv    = "HANDCIUM_UNIT3_PROFILE"
+	unit3URLEnv        = "HANDCIUM_UNIT3_URL"
+	unit3TabIDEnv      = "HANDCIUM_UNIT3_TAB_ID"
+	unit3OutEnv        = "HANDCIUM_UNIT3_OUT"
+	unit3DetachedFile  = "handcium-detached.json"
+	unit3RegistryFile  = "handcium-tabs.json"
+	unit3FixtureMemVal = "A-state"
+	unit3FixtureSetJS  = `JSON.stringify({mem:(window.__unit3="A-state"), ls:(localStorage.setItem("unit3","A-state"),"A-state")})`
+	unit3FixtureReadJS = `JSON.stringify({mem:(window.__unit3||""), ls:(localStorage.getItem("unit3")||"")})`
 )
 
 type unit3HelperResult struct {
@@ -57,7 +57,7 @@ type unit3HelperResult struct {
 // TestDetachedHelperProcess is the re-exec'd helper (the "agent process").
 // With no UNIT3 env it returns immediately (normal suite run). Mode A
 // starts the detached browser, claims the fixture tab, writes page state
-// and os.Exit(0)s WITHOUT any stop — simulating a per-turn process ending.
+// and os.Exit(0)s WITHOUT any stop, simulating a per-turn process ending.
 // Mode B attaches to the persisted browser/registry and reads the state.
 func TestDetachedHelperProcess(t *testing.T) {
 	_ = findChromedpExecutableForTest(t)
@@ -206,9 +206,9 @@ func unit3AssertStateFilesGone(t *testing.T, profile string) {
 	}
 }
 
-// Cross-process continuity (PLAN §5 step 4, the §3.2 blocker): process A
+// Cross-process continuity: process A
 // exits without stopping the browser; process B reattaches to the SAME
-// live tab (in-memory window state proves it — a relaunched browser/page
+// live tab (in-memory window state proves it: a relaunched browser/page
 // would read mem=""); a fresh instance's Shutdown then cleans everything.
 func TestDetachedCrossProcessContinuity(t *testing.T) {
 	_ = findChromedpExecutableForTest(t)
@@ -253,7 +253,7 @@ func TestDetachedCrossProcessContinuity(t *testing.T) {
 }
 
 // Second attach while running (same process): AttachExisting must reuse
-// the running browser — same control URL, same pid — and StopForeground /
+// the running browser, same control URL, same pid, and StopForeground /
 // detached Stop must leave the browser alive; only Shutdown ends it.
 func TestDetachedSecondAttachNoDuplicate(t *testing.T) {
 	_ = findChromedpExecutableForTest(t)

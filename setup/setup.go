@@ -129,11 +129,11 @@ func ValidateCWD(raw string) (string, error) {
 	}
 	clean := filepath.Clean(abs)
 	if clean == "/" || (len(clean) <= 3 && strings.HasSuffix(clean, `:\`)) {
-		return "", fmt.Errorf("refusing to share the entire filesystem root — pick a specific project folder")
+		return "", fmt.Errorf("refusing to share the entire filesystem root. Pick a specific project folder")
 	}
 	home, _ := os.UserHomeDir()
 	if home != "" && clean == filepath.Clean(home) {
-		return "", fmt.Errorf("sharing your entire home folder is too broad — pick one project folder")
+		return "", fmt.Errorf("sharing your entire home folder is too broad. Pick one project folder")
 	}
 	info, err := os.Stat(clean)
 	if err != nil {
@@ -275,7 +275,7 @@ func EnableTailscaleFunnel(ctx context.Context, r Runner, port int) (publicURL s
 	if runErr != nil {
 		switch {
 		case strings.Contains(low, "not enabled") && strings.Contains(low, "funnel"):
-			return "", "https://login.tailscale.com/admin/acls", fmt.Errorf("Funnel isn't enabled on your tailnet yet — enable it once in Tailscale Admin ACLs, then click Re-check")
+			return "", "https://login.tailscale.com/admin/acls", fmt.Errorf("Funnel isn't enabled on your tailnet yet. Enable it once in Tailscale Admin ACLs, then click Re-check")
 		case strings.Contains(low, "magicdns") || strings.Contains(low, "https certs"):
 			return "", "https://login.tailscale.com/admin/dns", fmt.Errorf("Enable MagicDNS and HTTPS certificates in Tailscale DNS settings, then click Re-check")
 		case strings.Contains(low, "needs login") || strings.Contains(low, "not logged in"):
@@ -293,7 +293,7 @@ func EnableTailscaleFunnel(ctx context.Context, r Runner, port int) (publicURL s
 	if st.FunnelURL != "" {
 		return st.FunnelURL, "", nil
 	}
-	return "", "", fmt.Errorf("Funnel started, but no https://*.ts.net URL was reported yet — run `tailscale funnel status`")
+	return "", "", fmt.Errorf("Funnel started, but no https://*.ts.net URL was reported yet. Run `tailscale funnel status`")
 }
 
 // Probe runs the full Step 2 live system check.
@@ -551,7 +551,7 @@ func InstallService(ctx context.Context, r Runner, cfg Config) (string, error) {
 		}
 		return unitPath, nil
 	default:
-		return "", fmt.Errorf("automatic background service install is not yet wired for %s — run `handcium-harness hands --http 127.0.0.1:%d` manually", runtime.GOOS, cfg.Port)
+		return "", fmt.Errorf("automatic background service install is not yet wired for %s. Run `handcium-harness hands --http 127.0.0.1:%d` manually", runtime.GOOS, cfg.Port)
 	}
 }
 
@@ -606,7 +606,7 @@ func Verify(ctx context.Context, port int, publicURL, tokenPath string) []CheckS
 		_ = resp.Body.Close()
 		steps = append(steps, CheckStep{Name: "Public HTTPS", OK: resp.StatusCode == 200, Status: resp.StatusCode, Detail: pub + "/healthz"})
 	} else {
-		steps = append(steps, CheckStep{Name: "Public HTTPS", OK: false, Detail: "HTTPS Funnel not reachable yet — check Wi-Fi, VPN, or Funnel ACL."})
+		steps = append(steps, CheckStep{Name: "Public HTTPS", OK: false, Detail: "HTTPS Funnel not reachable yet. Check Wi-Fi, VPN, or Funnel ACL."})
 		return steps
 	}
 

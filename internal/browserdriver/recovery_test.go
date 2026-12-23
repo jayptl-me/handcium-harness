@@ -19,10 +19,10 @@ import (
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
-// Unit 8: (1) SIGKILL recovery — reopening a profile after a hard kill must
+// (1) SIGKILL recovery: reopening a profile after a hard kill must
 // not abort on stale Chromium singleton files when the recorded owner pid
 // is confirmed dead, and must refuse (deleting nothing) when it is alive;
-// (2) rod detached mode must launch the aligned Chromium (Unit 7's
+// (2) rod detached mode must launch the aligned Chromium (the
 // alignedChromiumFor), not rod's own old cached Chromium 128.
 //
 // This file is an internal test file (package browserdriver, not
@@ -33,7 +33,7 @@ import (
 // external test package, which an internal test file cannot import).
 
 // unit8Fixture serves /stamp (persistent cookie + localStorage token) and
-// /check (sets nothing) on one origin, same shape as Unit 6.
+// /check (sets nothing) on one origin.
 func unit8Fixture(t *testing.T, token string) (stampURL, checkURL string) {
 	t.Helper()
 	stampPage := fmt.Sprintf(`<!doctype html>
@@ -80,7 +80,7 @@ type unit8Pid struct {
 }
 
 // unit8ProfilePIDs lists live processes whose cmdline carries
-// --user-data-dir=<profile> (Linux /proc; same scan as the Unit 6 probe).
+// --user-data-dir=<profile> (Linux /proc; same scan as the probe).
 func unit8ProfilePIDs(profile string) []unit8Pid {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -182,7 +182,7 @@ func unit8ScanSingletons(profile string) string {
 // abort). Data honesty: after SIGKILL Chromium cannot guarantee unflushed
 // writes survive (no graceful Browser.close ran), so this test asserts only
 // that the browser works (Start/Claim/read-back succeed) and LOGS the data
-// verdict (cookie/ls survived or not) for the receipt — it does not assert
+// verdict (cookie/ls survived or not) for the receipt: it does not assert
 // data equality Chromium cannot guarantee after SIGKILL.
 func TestUnit8SIGKILLReopen(t *testing.T) {
 	if _, err := exec.LookPath("chromium"); err != nil {
@@ -251,7 +251,7 @@ func TestUnit8SIGKILLReopen(t *testing.T) {
 
 // (b) Alive-pid safety: fake stale singleton files whose recorded pid is
 // this (live) test process. Launch must refuse the profile with a clear
-// error and delete NOTHING — both foreground Start and StartDetached (the
+// error and delete NOTHING: both foreground Start and StartDetached (the
 // shared rod launch path).
 func TestUnit8AliveSingletonRefused(t *testing.T) {
 	ctx := context.Background()
@@ -264,9 +264,9 @@ func TestUnit8AliveSingletonRefused(t *testing.T) {
 	}
 	devTools := fmt.Sprintf("%d\n/devtools/browser/unit8-fake\n", port)
 	files := map[string]string{
-		"SingletonSocket":      "unit8-fake-socket-marker",
-		"SingletonCookie":      "unit8-fake-cookie-marker",
-		"DevToolsActivePort":   devTools,
+		"SingletonSocket":    "unit8-fake-socket-marker",
+		"SingletonCookie":    "unit8-fake-cookie-marker",
+		"DevToolsActivePort": devTools,
 	}
 	if err := os.Symlink(lockTarget, filepath.Join(profile, "SingletonLock")); err != nil {
 		t.Fatal(err)
@@ -310,11 +310,11 @@ func TestUnit8AliveSingletonRefused(t *testing.T) {
 // Dead-pid cleanup (the helper behind (a)/(b), proved directly and fast):
 // fake singleton files recorded against a child pid that has exited and
 // been reaped (confirmed dead by the driver's own zombie-aware pidAlive)
-// are removed — ONLY the four singleton names — and a second call is a
+// are removed, ONLY the four singleton names, and a second call is a
 // no-op. The aligned headless-shell binary itself leaves no Singleton*
-// files after SIGKILL (Unit 8 diagnostic, see rod.go), so the real-kill
+// files after SIGKILL (see rod.go), so the real-kill
 // path in (a) cannot exercise this branch on the shell binary; this test
-// proves it for the full-Chromium shape (Unit 6's aborting entries).
+// proves it for the full-Chromium shape (the aborting entries).
 func TestUnit8ClearStaleSingletonsDeadPID(t *testing.T) {
 	child := exec.Command("true")
 	if err := child.Start(); err != nil {
@@ -339,7 +339,7 @@ func TestUnit8ClearStaleSingletonsDeadPID(t *testing.T) {
 	}
 	// Keepers: recovery must touch ONLY the four singleton names.
 	keepers := map[string]string{
-		"keep-me.txt":          "unit8-keep",
+		"keep-me.txt":                       "unit8-keep",
 		filepath.Join("Default", "Cookies"): "unit8-keep-cookies",
 	}
 	for rel, content := range keepers {
@@ -376,7 +376,7 @@ func TestUnit8ClearStaleSingletonsDeadPID(t *testing.T) {
 }
 
 // (c) Detached alignment: StartDetached must resolve the same aligned
-// binary as foreground rod — alignedChromiumFor(headed) — not findRodChromium's
+// binary as foreground rod, alignedChromiumFor(headed), not findRodChromium's
 // old rod-cache Chromium. NOT RUN (named skip) when no aligned binary is
 // installed yet on a fresh cache.
 func TestUnit8DetachedUsesAlignedChromium(t *testing.T) {

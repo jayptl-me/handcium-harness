@@ -1291,7 +1291,7 @@ func TestCurrentModelReadsStoredEntry(t *testing.T) {
 // must restore the preselected model the session carried in state.json, not
 // silently reset to the site default. The old code set sess.Model =
 // defaultModelFor(SessionSite(sessionID, nil)) on adoption, which ignored
-// the persisted entry entirely — so the model truth dropped on every fresh
+// the persisted entry entirely, so the model truth dropped on every fresh
 // process resume.
 func TestResumeSessionRestoresPersistedModelAndSite(t *testing.T) {
 	dir := t.TempDir()
@@ -1324,7 +1324,7 @@ func TestResumeSessionRestoresPersistedModelAndSite(t *testing.T) {
 	srvA.HandleLine(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/proj"}}`)
 	sessID := findID(decodeLines(t, &bufA), 2).Result["sessionId"].(string)
 
-	// Pick claude:sonnet-5-5 — a non-default site with its own default model.
+	// Pick claude:sonnet-5-5: a non-default site with its own default model.
 	// Then pick gpt-x on chatgpt to prove the model (not just the site) is restored.
 	setLine, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",

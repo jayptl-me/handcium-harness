@@ -1,0 +1,25 @@
+name: Feature request
+description: Something Handcium Harness should do
+labels: ["kind: feature", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem you have
+      description: Describe what you are trying to do, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+  - type: textarea
+    id: peers
+    attributes:
+      label: Does another tool already do this
+      description: Name the tool and the command or tool name, if you know it.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [agent, hands, models, web access, setup, desktop app, other]

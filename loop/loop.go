@@ -2,7 +2,7 @@
 //
 // Port of dia-agent/loop.py. Each round is one short chat message: we hand
 // over an observation, the web chat answers with a tool call or its final
-// answer, and the work runs here — every step reported to the client as a
+// answer, and the work runs here, every step reported to the client as a
 // real tool call, and a write or command asking permission first. The
 // tool-call format is a text protocol (one TOOL line), because the web
 // chat has no native function calling and fences do not survive the page.
@@ -22,8 +22,8 @@ import (
 
 	"github.com/jayptl-me/handcium-harness/core"
 	"github.com/jayptl-me/handcium-harness/hands"
-	"github.com/jayptl-me/handcium-harness/turn"
 	"github.com/jayptl-me/handcium-harness/internal/sysutil"
+	"github.com/jayptl-me/handcium-harness/turn"
 )
 
 // One round is one chat reply costing one request against the account
@@ -93,13 +93,13 @@ func sortedToolNames() []string {
 // filled per turn. Kept byte-identical to Python's PROTOCOL after format.
 const protocolTemplate = `You are working in a coding session on this machine. Working directory: {cwd}
 
-You have tools. To use one, reply with one line and nothing else — no code block, no
+You have tools. To use one, reply with one line and nothing else: no code block, no
 fence, nothing before it:
 
 TOOL {"name": "read_file", "arguments": {"path": "agent.py"}}
 
-Only the tools listed below exist. If this chat offers any other tool — a connector such
-as Dia Hands, a plugin, "browse", anything — ignore it: it is not available here and
+Only the tools listed below exist. If this chat offers any other tool, such as a connector like
+Handcium Hands, a plugin or "browse", ignore it: it is not available here and
 calling it fails. The TOOL line above is the only way to reach this machine.
 
 Tools: read_file(path, start_line, max_lines), list_dir(path), write_file(path, content),
@@ -107,17 +107,17 @@ edit_file(path, old, new), run_command(command, timeout_s), job_output(job_id),
 git_status(), git_diff(path), git_log(limit), box(name, command) to run one command on a
 compute box instead of this machine, ask_t3(what, detail) when a job needs something only the
 T3 session can do, spawn_lane(task) to start a second chat on a self-contained question of
-your own — it works in its own tab, so three questions can run at once — then lanes(),
+your own (it works in its own tab, so three questions can run at once), then lanes(),
 lane_read(lane) and lane_wait(lane, timeout_s) to collect what they found, update_plan(steps) where steps is
 [{"step": "what you will do", "status": "pending|in_progress|completed"}, ...],
 list_skills() and read_skill(name) for the notes about how a kind of work is
 done here, add_related_folder(path) when the answer needs something outside this folder (a
-shared spec, a sibling repo — read with read_file, never written), related() to see what you
+shared spec, a sibling repo; read with read_file, never written), related() to see what you
 already have, and drop_related_folder(path) to let one go. Arguments may be left out when
 the tool takes none.
 
-I run the tool and send you the result. Then either call the next tool, or — when the
-work is done — reply with the answer itself and no TOOL line.
+I run the tool and send you the result. Then either call the next tool, or, when the
+work is done, reply with the answer itself and no TOOL line.
 
 Rules that matter here:
 - Look before you type. Read a file before you rewrite it.
@@ -127,8 +127,8 @@ Rules that matter here:
 - A command is cut off at {command_cap} seconds; anything longer belongs in the background.
 - Commit and push are never yours to do.
 - If you cannot do something, say so in the answer instead of pretending it worked.
-- When a job needs something you do not have — copying this project to a compute box,
-  running the import there, a long build, a git step, a file outside this folder — call
+- When a job needs something you do not have, such as copying this project to a compute box,
+  running the import there, a long build, a git step, a file outside this folder, call
   ask_t3 and the turn ends with the request. T3 does that work and writes back in this
   chat. Do not work around it, and do not guess that it happened.`
 

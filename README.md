@@ -1,98 +1,118 @@
 <p align="center">
-  <img src="assets/logo.png" width="112" alt="Handcium logo">
+  <img src="assets/logo.png" width="112" alt="Handcium Harness logo">
 </p>
 
-# Handcium Harness
+<h1 align="center">Handcium Harness</h1>
 
-Independent AI web-chat agent, computer-access MCP tools server (`hands`), and
-adaptive browser-driver GUI for **ChatGPT, Claude, Gemini, and Mistral**.
+<p align="center">Let ChatGPT, Claude, Gemini and Mistral work on your computer, from the web chats you already use.</p>
 
-`handcium-harness` is intentionally separate from [handcium](https://github.com/jayptl-me/handcium)
-(the Chromium browser extension + bridge MCP server). Either project works on its own.
+<p align="center">
+  <a href="https://github.com/jayptl-me/handcium-harness/actions/workflows/ci.yml"><img src="https://github.com/jayptl-me/handcium-harness/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
+</p>
 
-## Quick start (guided setup wizard)
+It works in two directions:
+
+| | What it does | Command |
+|---|---|---|
+| **Agent** | Your editor sends a task, and the work is done by a web chat you are signed in to. | `handcium-harness agent` |
+| **Hands** | A web chat reads files, edits them and runs commands on your computer, within limits you set. | `handcium-harness hands` |
+
+To let an agent control your browser instead, see the sister project
+[Handcium](https://github.com/jayptl-me/handcium). Each one works without the other.
+
+## Install
+
+You need Go 1.27 or newer.
 
 ```bash
-handcium-harness setup        # opens an animated local setup wizard in your browser
-handcium-harness setup --cli  # headless terminal wizard for SSH / servers
+git clone https://github.com/jayptl-me/handcium-harness
+cd handcium-harness
+go build -o bin/handcium-harness ./cmd/handcium-harness
+./bin/handcium-harness setup
 ```
 
-## What is inside
+`setup` opens a guided page in your browser. On a server, use `setup --cli`.
 
-- `agent/` — ACP agent over stdio for driving web chats with per-site model discovery
-- `hands/` — session-and-directory-bound MCP tools server (`read_file`, `write_file`, `edit_file`, `run_command`, read-only git)
-- `sites/`, `models/`, `turn/`, `loop/`, `core/`, `mcpclient/` — chat driving, model catalog & refresh logic
-- `internal/browserdriver/` — standalone browser drivers (`rod`, `chromedp`, `playwright-go`)
-- `tabdriver/` — optional HTTP client for talking to a running `handcium` loopback bridge
-- `cmd/handcium-harness/` — main CLI (`agent`, `hands`, `models`)
-- `cmd/handcium-harness-gui/` — local login & model-discovery UI
+## Commands
 
-## Subcommands
+| Command | What it does |
+|---|---|
+| `setup` | Guided setup, in the browser or with `--cli` |
+| `agent` | Agent Client Protocol server for editors such as Zed and T3 Code |
+| `hands --session <id> --cwd <dir>` | File and command tools for one session and one folder |
+| `hands allow --session <id> --cwd <dir> --minutes 15 --write --run` | Allow writing and commands for a limited time |
+| `models refresh` | Read the current model list from each chat site |
+| `web on`, `web off`, `web status` | Turn web access on or off (macOS) |
 
-```bash
-handcium-harness agent
-handcium-harness hands --session <id> --cwd <dir>
-handcium-harness hands allow --session <id> --cwd <dir> --minutes 15 --write --run
-handcium-harness models refresh
-```
+Without `hands allow`, a session can read its folder and use read-only Git, nothing more.
 
-### Remote HTTPS MCP for Claude.ai & Mistral Le Chat ($0 via Tailscale Funnel)
+## Connect Claude or Mistral
+
+Web chats need a public address. Tailscale Funnel gives you one for free.
 
 ```bash
-# 1. Create a strong token file (read, never print)
-openssl rand -hex 32 > ~/.config/handcium-http-token && chmod 600 ~/.config/handcium-http-token
+openssl rand -hex 32 > ~/.config/handcium-http-token
+chmod 600 ~/.config/handcium-http-token
 
-# 2. Run hands over Streamable HTTP (Bearer auth + built-in OAuth 2.1 PKCE)
 handcium-harness hands --session hands-http --cwd /path/to/project \
   --http 127.0.0.1:9888 --token-file ~/.config/handcium-http-token \
-  --public-url https://<your-mac>.<tailnet>.ts.net
+  --public-url https://<computer>.<tailnet>.ts.net
 
-# 3. Expose with Tailscale Funnel (free Personal tier, permanent HTTPS URL)
 tailscale funnel --bg 9888
 ```
 
-- **Claude.ai (Free plan allows 1 custom connector):** Customize → Connectors → Add custom connector → `https://<your-mac>.<tailnet>.ts.net/mcp` (triggers OAuth PKCE; enter your token file contents on the consent form).
-- **Mistral Le Chat:** Connectors → `+ Add Connector` → Custom MCP Connector → same `/mcp` URL with `Authorization: Bearer <token>`.
-- Same 15-min fail-closed `hands allow` gate applies to writes, shell commands, and `box`.
+Then add `https://<computer>.<tailnet>.ts.net/mcp` as a custom connector:
 
-### Web access on and off (macOS)
+- **Claude:** Customize, Connectors, Add custom connector. Paste the contents of your token
+  file when the sign-in page asks for it.
+- **Mistral:** Connectors, Add Connector, Custom MCP Connector. Use
+  `Authorization: Bearer <token>`.
 
-```bash
-handcium-harness web on --hours 2   # start tunnel, tunnel-pro, hands-http (max 8h)
-handcium-harness web status         # on/off per door, time left, public address
-handcium-harness web off            # stop all three jobs and remove grants
-```
+## Turn web access on and off
 
-By default a web chat reaches one folder and read-only commands. Two settings in the plist
-files widen that:
-
-- `HANDCIUM_ROOTS=/` lets it read and write the whole computer.
-- `HANDCIUM_HANDS_MODE=work` lets it run ordinary commands inside the macOS sandbox.
-
-Even then it cannot open Handcium's own sign-in, grant and on/off files, change login
-programs, or run `sudo` and `launchctl`. `git push` and creating or merging pull requests are
-refused when written plainly; treat that as a seat belt, not a lock. Everything else you can
-read, a connected chat can read too, so turn web access off when you are done.
-
-Put the three launchd plist files in `~/.local/state/handcium-hands/web/`
-(never `~/Library/LaunchAgents`). `web on` bootstraps them with `launchctl`,
-writes matching write+run grants, checks the local `/healthz` doors on ports
-8080, 8081 and 9888, and starts one detached auto-off timer. `web off` stops
-the jobs, removes the grants and cancels the timer; a second `web on` replaces
-the timer.
-
-## Development
+On a Mac, one command controls every connection:
 
 ```bash
-go mod tidy
-go vet ./...
-go test ./...
+handcium-harness web on --hours 2   # 8 hours at most
+handcium-harness web status
+handcium-harness web off
 ```
 
-## Security
+It turns itself off when the time is up. The three launchd files it starts belong in
+`~/.local/state/handcium-hands/web/`, not in `~/Library/LaunchAgents`, so nothing starts at
+login.
 
-Do not commit tokens, `.env` files, or browser profile directories. See [SECURITY.md](SECURITY.md).
+A connected chat can use one folder and read-only commands. Two settings in those files
+allow more:
+
+| Setting | Effect |
+|---|---|
+| `HANDCIUM_ROOTS=/` | Read and write the whole computer |
+| `HANDCIUM_HANDS_MODE=work` | Run ordinary commands inside the macOS sandbox |
+
+Even with both, a chat cannot open Handcium's own sign-in, permission and on/off files,
+change login programs, or run `sudo` or `launchctl`. Plain `git push` and merging pull
+requests are refused too, but a determined command could get around that check. A chat with
+these settings can read everything you can, passwords included. Turn access off when you
+finish.
+
+## How the code is organised
+
+| Folder | Contents |
+|---|---|
+| `agent/`, `loop/`, `turn/` | The agent, its tool loop and one chat turn |
+| `sites/`, `models/` | What each chat site looks like and which models it offers |
+| `hands/` | File, command and Git tools |
+| `internal/browserdriver/` | Browsers it can start itself: rod, chromedp and Playwright |
+| `tabdriver/` | Uses a running Handcium bridge instead |
+| `setup/`, `desktop/` | The setup page and its desktop app |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building and testing, and
+[SECURITY.md](SECURITY.md) to report a security problem privately.
 
 ## Licence
 
-Handcium Harness is made and maintained by Jay Patel, under the [MIT licence](LICENSE).
+[MIT](LICENSE), by Jay Patel.

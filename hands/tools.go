@@ -476,7 +476,7 @@ func AskT3(ctx context.Context, what, detail string) (map[string]any, error) {
 	text := strings.TrimSpace(what)
 	if text == "" {
 		return map[string]any{"ok": false,
-			"error": "say what you need in `what` — for example: 'copy this project to a compute box and run the Godot import, then tell me the exit line'"}, nil
+			"error": "say what you need in `what`, for example: 'copy this project to a compute box and run the Godot import, then tell me the exit line'"}, nil
 	}
 	wd, err := WorkingDir(ctx)
 	if err != nil {
@@ -688,7 +688,7 @@ func stuckText(data map[string]any) string {
 	attempts, _ := data["attempts"].(float64)
 	line := fmt.Sprintf("%s for %ds, %d attempt(s)", mark, age, int(attempts))
 	if why, _ := data["why"].(string); why != "" {
-		line += " — " + why
+		line += ": " + why
 	}
 	if steps, ok := data["steps"].([]any); ok {
 		if len(steps) > 12 {
@@ -758,7 +758,7 @@ func NotifyPhone(text, why string) map[string]any {
 	body := strings.TrimSpace(text)
 	if body == "" {
 		return map[string]any{"ok": false, "sent": false,
-			"error": "say what to send in `text` — a blank message would buzz their phone for nothing"}
+			"error": "say what to send in `text`; a blank message would buzz their phone for nothing"}
 	}
 	if NotifySend == nil {
 		return map[string]any{"ok": false, "sent": false, "error": "the phone half is not available (notify not wired)"}
@@ -799,7 +799,7 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 	}
 	if expect == "" {
 		return map[string]any{"ok": false, "ran": false,
-			"error": "a step needs `expect` — what they should see when it worked. Without it the step cannot be marked done or failed, only guessed at"}, nil
+			"error": "a step needs `expect`, what they should see when it worked. Without it the step cannot be marked done or failed, only guessed at"}, nil
 	}
 	wd, err := WorkingDir(ctx)
 	if err != nil {
@@ -834,7 +834,7 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 	}()
 	return map[string]any{
 		"ok": true, "ran": false, "id": ident, "step": record, "phone": phone,
-		"say": fmt.Sprintf("**STEP FOR YOU — not run.** In `%s`, run:\n\n    %s\n\nExpect: %s\n\nTell me it is done (or what it said instead) and I will carry on. `step_done` with id `%s` marks it.", folder, command, expect, ident),
+		"say": fmt.Sprintf("**STEP FOR YOU, not run yet.** In `%s`, run:\n\n    %s\n\nExpect: %s\n\nTell me it is done (or what it said instead) and I will carry on. `step_done` with id `%s` marks it.", folder, command, expect, ident),
 	}, nil
 }
 

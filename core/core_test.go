@@ -78,7 +78,7 @@ func TestPacingCountsAndCooldown(t *testing.T) {
 
 func TestPacingMinutes(t *testing.T) {
 	scratch(t)
-	until, hit := NoteLimit("rate limit — try again in 30 minutes", "")
+	until, hit := NoteLimit("rate limit: try again in 30 minutes", "")
 	if !hit {
 		t.Fatal("minutes text must hit")
 	}

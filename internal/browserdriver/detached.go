@@ -21,21 +21,21 @@ import (
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
-// Detached mode (PLAN §3.2 blocker, D11): T3 spawns a fresh agent process
+// Detached mode: T3 spawns a fresh agent process
 // per turn, so the browser cannot live and die with any one process. In
 // detached mode Chromium is launched in its own session (setsid: no
 // controlling terminal, SIGHUP goes nowhere, parent exit reparents it to
 // init and it keeps running), and everything a later process needs to
 // reattach is persisted inside the profile dir:
 //
-//   - handcium-detached.json — the control ws/http URL, the browser pid,
+//   - handcium-detached.json: the control ws/http URL, the browser pid,
 //     headed flag and start time (0600; the profile dir is 0700).
-//   - handcium-tabs.json — the durable tabId <-> CDP target registry.
+//   - handcium-tabs.json: the durable tabId <-> CDP target registry.
 //
 // A new process's AttachExisting (or StartDetached, which attaches when
 // one is already running) reads those files, verifies the endpoint still
 // answers /json/version, connects a fresh rod client and rebuilds the
-// int-ID registry from rod Browser.Pages() — it never launches a second
+// int-ID registry from rod Browser.Pages(): it never launches a second
 // browser against a profile whose singleton lock the first one holds.
 //
 // Lifetime words are deliberately distinct in detached mode:
@@ -71,18 +71,18 @@ type tabRegistry struct {
 	Tabs   map[int]string `json:"tabs"` // tabId -> targetId
 }
 
-func (r *Rod) detachedPath() string  { return filepath.Join(r.profile, detachedStateFile) }
-func (r *Rod) registryPath() string  { return filepath.Join(r.profile, tabRegistryFile) }
-func (r *Rod) IsDetached() bool      { r.mu.Lock(); defer r.mu.Unlock(); return r.detached }
-func (r *Rod) ControlURL() string    { r.mu.Lock(); defer r.mu.Unlock(); return r.controlURL }
-func (r *Rod) DetachedPID() int      { r.mu.Lock(); defer r.mu.Unlock(); return r.detachedPID }
+func (r *Rod) detachedPath() string { return filepath.Join(r.profile, detachedStateFile) }
+func (r *Rod) registryPath() string { return filepath.Join(r.profile, tabRegistryFile) }
+func (r *Rod) IsDetached() bool     { r.mu.Lock(); defer r.mu.Unlock(); return r.detached }
+func (r *Rod) ControlURL() string   { r.mu.Lock(); defer r.mu.Unlock(); return r.controlURL }
+func (r *Rod) DetachedPID() int     { r.mu.Lock(); defer r.mu.Unlock(); return r.detachedPID }
 
 func pidAlive(pid int) bool {
 	if pid <= 0 || syscall.Kill(pid, 0) != nil {
 		return false
 	}
 	// A zombie has terminated (port freed, browser gone) but kill(pid, 0)
-	// still succeeds until its parent reaps it — and a setsid browser's
+	// still succeeds until its parent reaps it: and a setsid browser's
 	// parent is this still-running process, which never Waits it. On
 	// Linux /proc/<pid>/stat says so directly (state after the comm).
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
@@ -95,7 +95,7 @@ func pidAlive(pid int) bool {
 }
 
 // StartDetached launches the long-lived detached browser for this profile
-// — or attaches to the one already running for it (profile lock: exactly
+// or attaches to the one already running for it (profile lock: exactly
 // one browser per profile dir, whoever launched it). Headed only matters
 // on a fresh launch; an attach keeps the running browser's mode.
 func (r *Rod) StartDetached(ctx context.Context, headed bool) error {
@@ -180,7 +180,7 @@ func httpURLFromWS(ws string) string {
 
 // loadDetachedState reads handcium-detached.json, or synthesises the same
 // shape from Chromium's own DevToolsActivePort (line 1 port, line 2 ws
-// path) when our file is absent — e.g. a browser launched outside us.
+// path) when our file is absent, e.g. a browser launched outside us.
 func (r *Rod) loadDetachedState() (detachedState, error) {
 	data, err := os.ReadFile(r.detachedPath())
 	if err == nil {
@@ -272,21 +272,21 @@ func (r *Rod) attachDetachedLocked(ctx context.Context, st detachedState) error 
 
 // launchDetachedLocked starts Chromium detached. Primary path: the
 // resolved binary exec'd directly with Setsid=true (its own session, so
-// it survives this process exiting — rod's leakless launcher exists
+// it survives this process exiting: rod's leakless launcher exists
 // precisely to prevent that, so it is not used here). Fallback path when
 // no cached binary exists yet: rod's launcher with Leakless(false),
-// which downloads the browser — that child is NOT setsid-detached and its
+// which downloads the browser. That child is NOT setsid-detached and its
 // survival across a hard process kill is NOT RUN.
 //
-// Unit 8 build alignment: resolution is alignedChromiumFor(headed) —
-// the same shared binary foreground rod launches — never
+// Build alignment: resolution is alignedChromiumFor(headed):
+// the same shared binary foreground rod launches, never
 // findRodChromium's old rod-cache Chromium when an aligned binary is
 // installed. Named NOT RUN: with no aligned binary installed yet on a
 // fresh cache, the findRodChromium/download fallback below launches an
 // UNALIGNED older Chromium until a Playwright launch installs the
-// bundled build (the same fresh-cache gap as Unit 7 foreground).
+// bundled build (the same fresh-cache gap as in the foreground).
 //
-// Unit 8 stale-singleton recovery (shared helper in rod.go): pre-flight
+// Stale-singleton recovery (shared helper in rod.go): pre-flight
 // cleanup when the recorded owner pid is confirmed dead, plus one retry
 // after cleanup if the first launch still aborts on stale Singleton*
 // files. A live recorded pid refuses the launch, deleting nothing.
@@ -307,7 +307,7 @@ func (r *Rod) launchDetachedLocked(ctx context.Context, headed bool) (detachedSt
 		r.resolvedBin = bin
 	} else {
 		// Fresh cache, no aligned binary yet: NOT RUN aligned (doc
-		// comment above) — rod-cache binary if one exists, else the
+		// comment above): rod-cache binary if one exists, else the
 		// downloading launcher fallback below.
 		bin = findRodChromium()
 	}
@@ -389,7 +389,7 @@ func execDetachedChromium(bin, profile string, port int, headed bool) (pid int, 
 	}
 	if !headed && !strings.Contains(filepath.Base(bin), "headless-shell") {
 		// The headless-shell binary (the aligned headless resolution,
-		// Unit 8) is headless by construction; --headless=new is the
+		// ) is headless by construction; --headless=new is the
 		// switch full Chromium needs to be headless.
 		args = append(args, "--headless=new")
 	}
@@ -563,7 +563,7 @@ func (r *Rod) restoreBridgesLocked() {
 // graceful Browser.close (or an ephemeral client when this instance holds
 // none), a bounded wait on the pid, SIGTERM then SIGKILL if it lingers,
 // and removal of both state files. It resolves everything from the
-// in-memory fields when started, else from the persisted files — a fresh
+// in-memory fields when started, else from the persisted files: a fresh
 // instance that never Started can shut a previous process's browser down.
 // With nothing to shut down it is an error (never a fake green).
 func (r *Rod) Shutdown() error {
@@ -638,4 +638,3 @@ func firstNonZero(a, b int) int {
 	}
 	return b
 }
-

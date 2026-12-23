@@ -434,7 +434,7 @@ func PollDiagnosis(health map[string]any) string {
 	}
 	return fmt.Sprintf("the extension is polling with a token the bridge refuses "+
 		"(%d poll(s), last %.0fs ago), so either its extension/bridge-token.txt is "+
-		"out of date, or Dia is not running. If Dia is open, run handcium rotate-token --apply "+
+		"out of date, or your browser is closed. If it is open, run handcium rotate-token --apply "+
 		"(it writes both sides), then Reload the extension in chrome://extensions.", refused, ago)
 }
 

@@ -90,7 +90,7 @@ func RunCLI(ctx context.Context, r Runner, preferredPort int) error {
 		if !s.OK {
 			mark = "FAIL"
 		}
-		fmt.Printf("  [%s] %s — %s\n", mark, s.Name, s.Detail)
+		fmt.Printf("  [%s] %s: %s\n", mark, s.Name, s.Detail)
 	}
 	if pubURL != "" {
 		fmt.Printf("\nPaste into Claude.ai or Mistral Le Chat:\n  %s/mcp\n", strings.TrimRight(pubURL, "/"))

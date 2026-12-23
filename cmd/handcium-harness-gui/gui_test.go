@@ -252,7 +252,7 @@ func TestGUIStatusLoginRefreshDriverLogout(t *testing.T) {
 	}
 
 	// 3. Login (headless fixture). Must auto-run the same merge as
-	// refresh-models (D47: refresh on every sign-in) — catalog.json on
+	// refresh-models (D47: refresh on every sign-in): catalog.json on
 	// disk right after login is the proof.
 	code, out = doJSON(t, http.MethodPost, ts.URL+"/api/login", map[string]any{"site": "gemini", "headed": false})
 	if code != 200 {
@@ -347,7 +347,7 @@ func TestGUIStatusLoginRefreshDriverLogout(t *testing.T) {
 }
 
 // Headed launch is proven only under a display (xvfb-run on the VM wraps
-// the whole test run). Without DISPLAY it SKIPs — headed on a headless
+// the whole test run). Without DISPLAY it SKIPs: headed on a headless
 // host stays NOT RUN, never a fake green.
 func TestGUIHeadedLoginUnderDisplay(t *testing.T) {
 	if os.Getenv("DISPLAY") == "" {

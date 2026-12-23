@@ -24,8 +24,8 @@ var errUnverifiedWindow = errors.New("browserdriver: owned Chromium target/windo
 // The error itself never includes a target ID, URL, path or browser output.
 type ownedChromeStage string
 
-func (s ownedChromeStage) Error() string           { return errUnverifiedWindow.Error() }
-func (s ownedChromeStage) Unwrap() error           { return errUnverifiedWindow }
+func (s ownedChromeStage) Error() string              { return errUnverifiedWindow.Error() }
+func (s ownedChromeStage) Unwrap() error              { return errUnverifiedWindow }
 func (s ownedChromeStage) HandciumSmokeStage() string { return string(s) }
 
 // OwnedWindowDriver is the opt-in turn driver for one exact, trusted home in

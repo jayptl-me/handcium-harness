@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jayptl-me/handcium-harness/turn"
 	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
+	"github.com/jayptl-me/handcium-harness/turn"
 )
 
 // playwrightFixturePage is the local page the playwright driver is proved
-// against (Unit 5, PLAN §3.1 D14 raw-CDP parity): a text input (proves
+// against: a text input (proves
 // Input.insertText lands as a real value and Enter reaches a keydown
 // listener), a button at a known position (proves Input.dispatchMouseEvent
 // at coordinates clicks it), and a cookie + localStorage stamp the profile
@@ -110,12 +110,12 @@ func pollPlaywrightEval(t *testing.T, tab turn.Tab, script string) map[string]an
 	return nil
 }
 
-// Headless playwright end-to-end (PLAN §5 step 2, Unit 5 raw-CDP parity):
+// Headless playwright end-to-end:
 // Claim, Eval exact JSON text, Runtime.evaluate result member, and the
-// three input CDP commands handcium's reused code sends —
+// three input CDP commands handcium's reused code sends:
 // Input.insertText (turn.typeByCDP), Input.dispatchKeyEvent Enter
 // (turn.pressEnterKeys), Input.dispatchMouseEvent at coordinates
-// (models.click) — plus Reload and a raw CDP Page.reload (turn's
+// (models.click), plus Reload and a raw CDP Page.reload (turn's
 // frozen-page path). Every command goes through turn.Tab.CDP/Eval.
 func TestPlaywrightHeadlessEvalCDPInputMouseReload(t *testing.T) {
 	_, url := startPlaywrightFixture(t)
@@ -229,7 +229,7 @@ func TestPlaywrightHeadlessEvalCDPInputMouseReload(t *testing.T) {
 	}
 }
 
-// Profile persistence (PLAN §5 step 3, playwright leg): the fixture stamps
+// Profile persistence (playwright leg): the fixture stamps
 // a cookie and a localStorage value through launchPersistentContext's
 // profile dir (NOT storageState); Stop; restart playwright on the SAME
 // profile dir; both must be back.
@@ -282,7 +282,7 @@ func TestPlaywrightProfilePersistence(t *testing.T) {
 	}
 }
 
-// The §3.3 long-turn proof against the playwright driver: a 21s stream is
+// The long-turn proof against the playwright driver: a 21s stream is
 // a turn past the 20s asleep threshold, and with the driver's mandatory
 // BridgePollers/BridgeAsleepNote wiring it ends completed, never
 // bridge_asleep. Reuses rod's turn fixture site (same test package).

@@ -15,11 +15,11 @@ import (
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
-// Chromedp is the SECOND REAL driver behind the Browser seam (PLAN.md
-// §3.1): chromedp driving a system Chrome/Chromium the plugin finds (or is
+// Chromedp is the SECOND REAL driver behind the Browser seam:
+// chromedp driving a system Chrome/Chromium the plugin finds (or is
 // handed explicitly), always launched with an explicit --user-data-dir =
-// the plugin's profile dir — never attached to a user's running Chrome and
-// never the default profile (the §3.1 implementation invariant). It speaks
+// the plugin's profile dir, never attached to a user's running Chrome and
+// never the default profile. It speaks
 // the same int-ID registry and faked window semantics as the stub and rod,
 // and its Tab adapter honours the turn.Tab contract exactly like rod.go:
 // Eval returns the page value as JSON text (strings verbatim, other values
@@ -40,7 +40,7 @@ import (
 // cookies/localStorage flush to the profile; (*Target).Call is the raw
 // CDP session call behind CDP().
 //
-// Detached/cross-process mode (PLAN §3.2, rod's detached.go) is OUT of
+// Detached/cross-process mode (rod's detached.go) is OUT of
 // scope for this unit and NOT implemented: chromedp v0.24.8 binds browser
 // lifetime to the first-Run context and its exec allocator owns the
 // process, and no exported remote/attach allocator constructor was found
@@ -73,8 +73,8 @@ type Chromedp struct {
 type ChromedpOption func(*Chromedp)
 
 // WithChromedpExecutable hands the driver an explicit Chrome/Chromium
-// executable path (PLAN §3.1: the browser already on this computer). It is
-// the fallback when no aligned Chromium is installed (Unit 7 — see
+// executable path (the browser already on this computer). It is
+// the fallback when no aligned Chromium is installed (see
 // resolveExecutableLocked); when unset and unaligned, Start discovers
 // one: PATH names (google-chrome, google-chrome-stable, chromium,
 // chromium-browser, chrome), then rod's cached Chromium (the same cache
@@ -105,8 +105,8 @@ func NewChromedp(profileDir string, opts ...ChromedpOption) *Chromedp {
 // Start launches Chrome/Chromium (headless unless headed) with an explicit
 // --user-data-dir = the plugin profile, eagerly starts the browser on its
 // own context (chromedp binds the browser's life to the first-Run
-// context), and wires turn.BridgePollers / BridgeAsleepNote "awake"
-// (PLAN.md §3.3). A second Start is an error; a failed launch leaves
+// context), and wires turn.BridgePollers / BridgeAsleepNote "awake".
+// A second Start is an error; a failed launch leaves
 // nothing half-wired.
 func (c *Chromedp) Start(ctx context.Context, headed bool) error {
 	if err := ctx.Err(); err != nil {
@@ -162,13 +162,13 @@ func (c *Chromedp) Start(ctx context.Context, headed bool) error {
 
 // resolveExecutableLocked returns the executable to launch. Caller holds c.mu.
 //
-// Unit 7 build alignment: the shared Chromium for this launch's
-// headedness (playwright's bundled build — headless-shell binary when
+// Build alignment: the shared Chromium for this launch's
+// headedness (playwright's bundled build: headless-shell binary when
 // headless, full binary when headed; resolved in playwright.go) wins
-// whenever it is installed — an explicit path pointing at a different
+// whenever it is installed. An explicit path pointing at a different
 // build (the tests hand this driver rod's cached Chromium 128) would
 // reopen a profile written by the aligned build and lose its cookies
-// on the downgrade (Unit 6, leg 3, mirrored), and at the aligned 156
+// on the downgrade, and at the aligned 156
 // build the full binary's localStorage backend is invisible to
 // playwright's headless-shell launch (leg 2, measured: ls="" with the
 // cookie equal). The explicit executable, PATH discovery and rod's
@@ -204,8 +204,8 @@ func (c *Chromedp) resolveExecutableLocked(headed bool) (string, error) {
 	return "", errors.New("browserdriver: no Chrome/Chromium executable found (pass WithChromedpExecutable)")
 }
 
-// wireBridgesLocked wires turn.BridgePollers / BridgeAsleepNote "awake"
-// (PLAN §3.3), remembering the previous values for Stop. Caller holds c.mu.
+// wireBridgesLocked wires turn.BridgePollers / BridgeAsleepNote "awake",
+// remembering the previous values for Stop. Caller holds c.mu.
 func (c *Chromedp) wireBridgesLocked() {
 	c.prevPollers, c.prevNote = turn.BridgePollers, turn.BridgeAsleepNote
 	turn.BridgeAsleepNote = func() string { return "" }
@@ -235,7 +235,7 @@ func (c *Chromedp) restoreBridgesLocked() {
 // Stop closes the browser gracefully (chromedp.Cancel sends Browser.close
 // and waits for the process, so cookies and localStorage flush to the
 // profile), then cancels the allocator. The profile dir is kept: logins
-// persist across a restart on the same dir (§3.4). Stopping a
+// persist across a restart on the same dir. Stopping a
 // never-started driver is an error.
 func (c *Chromedp) Stop() error {
 	c.mu.Lock()
@@ -289,7 +289,7 @@ func (c *Chromedp) ExecutablePath() string {
 
 var errChromedpNotStarted = errors.New("browserdriver: chromedp not started")
 
-// ---- turn.Driver: faked window semantics (PLAN.md §3.1) --------------------
+// ---- turn.Driver: faked window semantics --------------------
 
 // EnsureWindow fakes the window: there is exactly one implicit window (0).
 func (c *Chromedp) EnsureWindow(ctx context.Context) (int, error) {
@@ -343,7 +343,7 @@ func (c *Chromedp) Claim(ctx context.Context, url string, active bool, windowID 
 }
 
 // ActivateTab is a faked no-op: the chromedp driver has no windows to
-// activate (PLAN.md §3.1 faked window semantics, same as the stub).
+// activate (faked window semantics, same as the stub).
 func (c *Chromedp) ActivateTab(ctx context.Context, tabID int) error {
 	return ctx.Err()
 }
@@ -474,7 +474,7 @@ func (t *chromedpTab) Close() error {
 }
 
 // Reload reloads the page via a location.reload evaluation (pointer-side,
-// like rod's and the Dia path's tab-level reload — never a raw CDP
+// like rod's and the Dia path's tab-level reload, never a raw CDP
 // Page.reload from turn's own tab lane), then waits for the new document
 // to finish loading. The evaluate itself may report the execution context
 // being destroyed by the navigation; that is the reload landing, not a

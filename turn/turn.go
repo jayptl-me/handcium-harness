@@ -2,7 +2,7 @@
 //
 // Port of dia-agent/turn.py. The algorithm is site-neutral above
 // sites.Site: send, witness that it started, wait for the answer text to
-// stop changing, read only this turn's text — asking the conversation
+// stop changing, read only this turn's text: asking the conversation
 // record late and rarely, because the page can settle before the server
 // has. Receipt honesty is preserved: a receipt is written before keys
 // move and cleared only when a completed or cancelled answer is read.
@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/jayptl-me/handcium-harness/core"
-	"github.com/jayptl-me/handcium-harness/sites"
 	"github.com/jayptl-me/handcium-harness/internal/sysutil"
+	"github.com/jayptl-me/handcium-harness/sites"
 )
 
 // Timing knobs, measured on the live page (27 Nov 2026). A site may carry
@@ -61,7 +61,7 @@ const FrozenMarker = "frozen by the browser"
 
 // SquatterNote is tabdriver's sentence for a bridge port that answered in
 // a form we cannot read: another process may hold the port.
-const SquatterNote = " — the bridge port answered, but not in a readable form; another process may be holding the port, so check nothing else is using it"
+const SquatterNote = ": the bridge port answered, but not in a readable form; another process may be holding the port, so check nothing else is using it"
 
 // ErrBridgeUnavailable and ErrTabClosed are the transport facts the
 // algorithm branches on. The tabdriver adapter wraps its own errors with
@@ -120,7 +120,7 @@ func (noopStuck) Clear(string)                      {}
 var Stuck StuckIface = noopStuck{}
 
 // BridgePollers reports how many extensions poll the bridge: a count, or
-// nil when the answer cannot be read (nothing answered, or junk — the
+// nil when the answer cannot be read (nothing answered, or junk: the
 // caller must not call either "asleep" without BridgeAsleepNote).
 var BridgePollers = func() *int { return nil }
 
@@ -131,7 +131,7 @@ var BridgeAsleepNote = func() string { return "" }
 // Tab is one owned tab. Adapter needed from handcium/tabdriver:
 // Eval(script) (string, error) (the page value as JSON text), CDP(method,
 // params) (any, error), Reload via the tab-level reload command (never
-// cdp Page.reload — the extension refuses page work on a frozen tab),
+// cdp Page.reload: the extension refuses page work on a frozen tab),
 // Close, ID.
 type Tab interface {
 	ID() int
@@ -742,7 +742,7 @@ func stopRequested(ctx context.Context, shouldStop func() bool) bool {
 }
 
 // Wait waits for this turn to really end and returns its text. The page is
-// the liveness signal; the record is the truth, asked late and rarely —
+// the liveness signal; the record is the truth, asked late and rarely,
 // once the page has gone quiet, and while the page holds no text at all.
 // `unknown` is a real outcome; a timeout is never dressed as success.
 func (c *Conversation) Wait(ctx context.Context, opts WaitOptions) (Result, error) {
@@ -1108,7 +1108,7 @@ func (c *Conversation) Stop(ctx context.Context) bool {
 
 // Close closes this chat's tab, then any empty shell we are responsible
 // for (Dia answers a closed last tab with a start page, not a closed
-// window — the tidy pass is what stops the window leak).
+// window: the tidy pass is what stops the window leak).
 func (c *Conversation) Close(ctx context.Context) {
 	_ = c.Tab.Close()
 	if c.Driver != nil {

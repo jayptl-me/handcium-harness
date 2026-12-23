@@ -197,7 +197,7 @@ func (s *Server) Close() {
 		_ = stdin.Close()
 	}
 
-	// One grace deadline, then kill — and never await anything after the
+	// One grace deadline, then kill, and never await anything after the
 	// kill. cmd.Wait itself cannot return while a grandchild holds stdout
 	// open (the pipe stays unread), and readerDone firing only means
 	// stdout closed, not that the process died: a process that closed
@@ -206,7 +206,7 @@ func (s *Server) Close() {
 	// every case; the Wait goroutine may outlive Close in the
 	// grandchild case (buffered channel, reaps the child when the pipe
 	// eventually closes), and the reader goroutine drains until the pipe
-	// closes — one goroutine + one fd per such Close until then.
+	// closes, one goroutine + one fd per such Close until then.
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	timer := time.NewTimer(2 * time.Second)
@@ -226,7 +226,7 @@ func (s *Server) Close() {
 
 // write serialises whole lines under writeMu so a concurrent Notify can
 // never interleave bytes into a Request's line (callMu serialises
-// Requests, but Notify bypasses it by design — it must not block behind a
+// Requests, but Notify bypasses it by design, as it must not block behind a
 // read). The pipe write itself can block on a full pipe; writeMu is
 // dedicated to writes and Close never takes it (Close captures and closes
 // stdin under mu), so a blocked write can never wedge Close.
@@ -476,7 +476,7 @@ func (p *Pool) Close() {
 
 // ServersFrom turns ACP's mcpServers list into Server objects. Unknown
 // shapes are skipped, never guessed. Env arrives either as a map or as a
-// list of {name, value} pairs — the shape that bites if read naively.
+// list of {name, value} pairs, the shape that bites if read naively.
 func ServersFrom(params map[string]any, timeout time.Duration) []*Server {
 	out := []*Server{}
 	if params == nil {

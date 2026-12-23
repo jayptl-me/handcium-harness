@@ -16,12 +16,12 @@ import (
 	"testing"
 
 	"github.com/jayptl-me/handcium-harness/core"
+	"github.com/jayptl-me/handcium-harness/internal/lease"
+	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/mcpclient"
 	"github.com/jayptl-me/handcium-harness/models"
 	"github.com/jayptl-me/handcium-harness/tabdriver"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/lease"
-	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 )
 
 type bridgeRequest struct {

@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 	"github.com/jayptl-me/handcium-harness/sites"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 )
 
 // Preinstalled system ELF, never PATH lookup, a wrapper or a browser download.
@@ -148,9 +148,9 @@ func run() (out receipt) {
 	os.Clearenv()
 	for k, v := range map[string]string{
 		"HOME": tmp, "TMPDIR": tmp, "PATH": "/usr/bin:/bin",
-		"XDG_CONFIG_HOME": filepath.Join(tmp, "config"),
-		"XDG_DATA_HOME": filepath.Join(tmp, "data"),
-		"XDG_CACHE_HOME": filepath.Join(tmp, "cache"),
+		"XDG_CONFIG_HOME":       filepath.Join(tmp, "config"),
+		"XDG_DATA_HOME":         filepath.Join(tmp, "data"),
+		"XDG_CACHE_HOME":        filepath.Join(tmp, "cache"),
 		"HANDCIUM_RECEIPTS_DIR": filepath.Join(tmp, "receipts"),
 	} {
 		if os.Setenv(k, v) != nil {
@@ -213,7 +213,7 @@ func run() (out receipt) {
 			out = receipt{Status: "cleanup_failed"}
 		}
 	}()
-	driver, err := b.OwnedWindowDriver(ctx, origin + "/")
+	driver, err := b.OwnedWindowDriver(ctx, origin+"/")
 	if err != nil {
 		return receipt{Status: "ownership_not_verified"}
 	}

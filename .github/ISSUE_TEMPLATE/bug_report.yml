@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work as the README says
+labels: ["kind: bug", "needs-triage"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong
+      description: One or two sentences, then what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands or tool calls, in order.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [agent, hands, models, web access, setup, desktop app, other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+  - type: input
+    id: env
+    attributes:
+      label: Operating system and chat site
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of the command that failed
+      description: Remove tokens and anything private.
+      render: text

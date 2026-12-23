@@ -1,6 +1,6 @@
 // Package agent is the ACP agent: the T3-facing HANDCIUM server.
 //
-// Port of dia-agent/agent.py. ACP v1/v2 over stdio — newline-delimited
+// Port of dia-agent/agent.py. ACP v1/v2 over stdio: newline-delimited
 // JSON-RPC 2.0, stdout carrying protocol only, every log line on stderr.
 // Hand-written like the Python: initialize, authenticate (no-op),
 // session/new (model catalogs per site + effort), session/load NOT
@@ -23,10 +23,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/loop"
 	"github.com/jayptl-me/handcium-harness/sites"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 )
 
 // Session is one T3 thread's in-process state.
@@ -690,7 +690,7 @@ func (s *Server) closeSession(rid json.RawMessage, params map[string]any) {
 	s.result(rid, map[string]any{})
 }
 
-// forgetSession gives a deleted thread's tab back — unless its last turn
+// forgetSession gives a deleted thread's tab back, unless its last turn
 // never finished, in which case the tab (and entry) stay: closing it
 // would throw away an answer still coming.
 func (s *Server) forgetSession(sessionID string) map[string]any {

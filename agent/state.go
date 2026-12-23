@@ -61,7 +61,7 @@ func (s *Server) saveState(state map[string]any) {
 
 var stateMu sync.Mutex
 
-// mutateState loads, applies change, and saves inside one lock — thread
+// mutateState loads, applies change, and saves inside one lock: thread
 // (mutex) and process (flock). Two writers that both load before either
 // saves silently drop one another's entry; every read-modify-write of
 // state.json goes through here or stateUpdate.
@@ -175,7 +175,7 @@ const (
 
 var modeOrder = []string{"build", "read"}
 var modes = map[string][2]string{
-	"build": {"Build", "read, write and run — each write or command still asks"},
+	"build": {"Build", "read, write and run; each write or command still asks"},
 	"read":  {"Read only", "read and search only; a write or a command is refused without asking"},
 }
 
@@ -370,7 +370,7 @@ func (s *Server) unionValues() []string {
 	return out
 }
 
-// ConfigOptions is the full option set — mode, model, effort — served on
+// ConfigOptions is the full option set, mode, model, effort, served on
 // session/new and in every config_option_update. The model description
 // says plainly when a choice is recorded-only (the page was not changed).
 func (s *Server) ConfigOptions(mode, model, truth, effort, site string) []map[string]any {

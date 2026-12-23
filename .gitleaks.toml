@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up values used by the tests"
+regexes = ['''^abc123def456$''', '''AKIAABCDEFGHIJKLMNOP''']

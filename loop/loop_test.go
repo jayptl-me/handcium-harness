@@ -601,7 +601,7 @@ func TestRunCarriesTheTurnsNote(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const note = " — the bridge port answered, but not in a readable form; another process may be holding the port"
+	const note = ": the bridge port answered, but not in a readable form; another process may be holding the port"
 
 	// First Ask does not complete: the step-loop passthrough carries Note.
 	conv := &scriptedConv{turns: []scriptedReply{

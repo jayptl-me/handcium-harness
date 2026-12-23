@@ -1,5 +1,5 @@
 // Command handcium-harness-gui serves the three harness screens and their
-// JSON API on a loopback-only ephemeral port (Unit 9).
+// JSON API on a loopback-only ephemeral port.
 //
 // Usage (from the handcium-harness folder):
 //

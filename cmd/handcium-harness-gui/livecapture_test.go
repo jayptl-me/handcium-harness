@@ -1,19 +1,19 @@
 package main
 
-// Unit 10 live captures (demo proof, not a behavior test).
+// Live captures (demo proof, not a behavior test).
 //
 // Skipped unless HANDCIUM_LIVE_CAPTURE is set, so a plain `go test ./...`
 // never runs it. When set, it starts the REAL GUI Handler over HTTP
 // (httptest, loopback) with the gui_test.go fixture site injected via
-// Config.SiteHomes — the production binary (main.go) exposes no site-home
-// flag/env, and Config is the injection point gui_test.go already uses —
+// Config.SiteHomes: the production binary (main.go) exposes no site-home
+// flag/env, and Config is the injection point gui_test.go already uses:
 // then screenshots the three served pages through a headless rod browser
 // (the cmd/choosershot pattern: CDP emulated prefers-color-scheme plus the
 // page's own [data-theme] attribute, Page.captureScreenshot with
 // captureBeyondViewport at 900px wide) at these live states:
 //
 //   - background status BEFORE login (live /api/status: not signed in)
-//   - POST /api/login (gemini fixture, headless) — the fixture's Sign in
+//   - POST /api/login (gemini fixture, headless): the fixture's Sign in
 //     button stamps cookie+localStorage; login auto-runs the D47 merge
 //   - background status AFTER login (live /api/status: signed in, label)
 //   - login-flow page after login (live tags: browser running now)
@@ -46,7 +46,7 @@ import (
 
 func TestLiveCaptureScreenshots(t *testing.T) {
 	if os.Getenv("HANDCIUM_LIVE_CAPTURE") == "" {
-		t.Skip("NOT RUN: set HANDCIUM_LIVE_CAPTURE=1 on the VM to capture live screenshots (Unit 10)")
+		t.Skip("NOT RUN: set HANDCIUM_LIVE_CAPTURE=1 to capture live screenshots")
 	}
 	outDir := os.Getenv("HANDCIUM_LIVE_CAPTURE_OUT")
 	if outDir == "" {
@@ -105,7 +105,7 @@ func TestLiveCaptureScreenshots(t *testing.T) {
 	}
 
 	// 2. Fixture login, headless, through the API. Login auto-runs the
-	// same discover+merge as refresh-models (D47).
+	// same discover+merge as refresh-models.
 	code, out := doJSON(t, http.MethodPost, base+"/api/login", map[string]any{"site": "gemini", "headed": false})
 	loginJSON, _ := json.Marshal(out)
 	fmt.Fprintf(os.Stderr, "LIVE-LOGIN rc=%d %s\n", code, loginJSON)

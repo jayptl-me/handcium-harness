@@ -110,7 +110,7 @@ func TestOpenNeverFallsBackToAnotherWindow(t *testing.T) {
 	}
 }
 
-// Per-agent lease (15 Dec 2026, P4): Open asks its (owner-scoped) driver for
+// Per-agent lease (15 Dec 2026): Open asks its (owner-scoped) driver for
 // exactly one leased window and claims into that window only - never a second
 // ensure, never the shared/first window. The activation-failure stop proves
 // the claim happened in the ensured window before any fallback could run.

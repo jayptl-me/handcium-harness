@@ -3,7 +3,7 @@
 // Port of dia-agent/hands.py. Two numbers decide the shape, both from the
 // tunnel docs: a request must finish within 120 seconds and within 10 MiB,
 // so every result caps its output and run_command never waits longer than
-// 100 seconds — a longer command becomes a job collected with job_output.
+// 100 seconds: a longer command becomes a job collected with job_output.
 // The working directory comes from state.json, which the ACP agent rewrites
 // on every turn; it is read on every call because the MCP process outlives
 // any one turn. In-process callers (loop) scope the directory per context
@@ -700,7 +700,7 @@ var keepNames = map[string]bool{
 
 // ChildEnv is the environment a command runs in: harmless names kept, live
 // credentials dropped, and this product's own variables dropped under either
-// prefix — HANDCIUM_* today and the legacy DIA_* — so a child never inherits
+// prefix, HANDCIUM_* today and the legacy DIA_*, so a child never inherits
 // them by accident. A child that genuinely needs one gets it from its own
 // explicit env, which mcpclient layers on top.
 func ChildEnv() []string {

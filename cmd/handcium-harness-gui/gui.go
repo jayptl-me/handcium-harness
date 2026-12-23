@@ -1,6 +1,6 @@
 package main
 
-// Local GUI server for the harness screens (Unit 9, PLAN §3.4/§3.5, D47).
+// Local GUI server for the harness screens.
 //
 // Binds loopback only, serves design/*.html under /screens/, and exposes
 // the JSON API the three answerable screens call:
@@ -11,7 +11,7 @@ package main
 //	POST /api/driver         {choice: bring|ownchrome|maximum} persist driver choice
 //	POST /api/logout         graceful stop (+ clearProfile only when explicitly asked)
 //
-// Rules that hold here (PLAN §3.2, D47):
+// Rules that hold here:
 //   - One browser at a time: a login while a session is active, and any
 //     driver switch while a session is active, are REFUSED with a plain
 //     error. Driver switches happen only when idle.
@@ -29,7 +29,7 @@ package main
 // Driver ops use context.Background() (not the HTTP request context):
 // rod's launcher lifetime is tied to its Start context, and the existing
 // driver tests launch the same way. A launch that hangs would hang the
-// handler — accepted for this local single-user server, noted honestly.
+// handler, accepted for this local single-user server, noted honestly.
 
 import (
 	"context"
@@ -250,7 +250,7 @@ type discoveredRow struct {
 }
 
 // buildMergedCatalog merges discovered picker rows over a site's shipped
-// (anticipated) catalog. Precedence (PLAN §3.5): discovered-offered rows
+// (anticipated) catalog. Precedence: discovered-offered rows
 // first, in the order the page offered them, then shipped rows the page
 // did not offer, kept and marked "(not offered on this account)". Locked
 // discovered rows are suffixed "(locked)" and flagged. A discovered name
@@ -543,7 +543,7 @@ func clickSignInIfPresent(ctx context.Context, tab models.Tab) {
 
 // discoverAndMergeLocked reads the site's picker on tab and merges the
 // offered rows into catalog.json. This is THE merge function shared by
-// /api/refresh-models and the login auto-refresh (D47). Caller holds s.mu.
+// /api/refresh-models and the login auto-refresh. Caller holds s.mu.
 func (s *Server) discoverAndMergeLocked(ctx context.Context, siteID string, tab turn.Tab) (siteCatalog, error) {
 	var mt models.Tab = browserdriver.AsModelsTab(ctx, tab)
 
@@ -556,7 +556,7 @@ func (s *Server) discoverAndMergeLocked(ctx context.Context, siteID string, tab 
 		if why != "" {
 			suffix = " (" + why + ")"
 		}
-		return siteCatalog{}, fmt.Errorf("could not read the %s model picker — the page may not be signed in yet%s", displayName(siteID), suffix)
+		return siteCatalog{}, fmt.Errorf("could not read the %s model picker, the page may not be signed in yet%s", displayName(siteID), suffix)
 	}
 	x, y := coordOf(page["x"]), coordOf(page["y"])
 	if x == 0 || y == 0 {
@@ -666,7 +666,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	cf := s.loadCatalog()
 
 	// Detached-browser state (a browser another process launched for this
-	// profile, PLAN §3.2): state file present + recorded pid, running only
+	// profile): state file present + recorded pid, running only
 	// if its /json/version actually answers. No session of ours, no launch.
 	detachedPresent := false
 	detachedPID := 0
@@ -776,7 +776,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	clickSignInIfPresent(ctx, mt)
 
 	resp := loginResponse{OK: true, Site: siteID, Headed: req.Headed, Launched: true}
-	// D47: refresh on EVERY sign-in — the same discover+merge as
+	// D47: refresh on EVERY sign-in: the same discover+merge as
 	// /api/refresh-models. Best effort at launch time: a headed login the
 	// human has not finished yet has no readable picker, so the refresh
 	// defers (the session stays open for the human) instead of failing.

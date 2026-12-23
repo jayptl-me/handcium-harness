@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 	"github.com/jayptl-me/handcium-harness/sites"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 )
 
 // chromedpFixturePage is the tiny local page the chromedp driver is proved
-// against (PLAN §5 step 2, chromedp leg). It stamps a cookie + localStorage
+// against (chromedp leg). It stamps a cookie + localStorage
 // value the profile test reads back after a restart on the same profile dir,
 // exactly like the rod fixture.
 const chromedpFixturePage = `<!doctype html>
@@ -49,7 +49,7 @@ func startChromedpFixture(t *testing.T) string {
 // findChromedpExecutableForTest locates a Chrome/Chromium for the chromedp
 // driver on the VM: the rod-cached Chromium is acceptable for the VM test
 // (the assignment allows it), else a system Chrome/Chromium on PATH. The
-// driver takes it as an explicit executable path — the test proves that
+// driver takes it as an explicit executable path. The test proves that
 // option, not chromedp's own discovery.
 func findChromedpExecutableForTest(t *testing.T) string {
 	t.Helper()
@@ -92,7 +92,7 @@ func startChromedp(t *testing.T, profile string) *browserdriver.Chromedp {
 	return b
 }
 
-// Headless chromedp end-to-end (PLAN §5 step 2, second real driver): Claim a
+// Headless chromedp end-to-end (second real driver): Claim a
 // page from the fixture server, Eval returns the page value as exact JSON
 // text (strings verbatim, other values marshalled, JS exception = error),
 // the models.Tab surface parses it, one raw CDP command (Runtime.evaluate)
@@ -177,7 +177,7 @@ func TestChromedpHeadlessEvalCDPReload(t *testing.T) {
 	}
 }
 
-// Profile persistence (PLAN §5 step 3, first half): the fixture stamps a
+// Profile persistence: the fixture stamps a
 // cookie and a localStorage value; Stop; restart chromedp on the SAME
 // profile dir; both must be back. This is the chromedp round-trip only.
 func TestChromedpProfilePersistence(t *testing.T) {
@@ -326,7 +326,7 @@ func chromedpTurnSite(home string) *sites.Site {
 	}
 }
 
-// The §3.3 long-turn proof against the chromedp driver: a 21s stream is a
+// The long-turn proof against the chromedp driver: a 21s stream is a
 // turn past the 20s asleep threshold, and with the driver's mandatory
 // BridgePollers/BridgeAsleepNote wiring it ends completed, never
 // bridge_asleep. This mirrors TestRodLongTurnStaysAwake's timers (21s

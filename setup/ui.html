@@ -249,7 +249,7 @@ async function applySetup() {
   const d = await r.json();
   if (!d.ok) {
     errBox.style.display = 'block';
-    errBox.textContent = d.error + (d.actionURL ? ' — ' + d.actionURL : '');
+    errBox.textContent = d.error + (d.actionURL ? ': ' + d.actionURL : '');
     document.getElementById('verifyList').innerHTML = '';
     return;
   }

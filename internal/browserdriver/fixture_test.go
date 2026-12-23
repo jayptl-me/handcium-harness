@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 	"github.com/jayptl-me/handcium-harness/sites"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 )
 
 // fixtureSite is the fixture page: its scripts are single markers so the
@@ -44,7 +44,7 @@ func fixtureSite() *sites.Site {
 // fastCadence shrinks the record cadence the way handcium's own turn tests
 // do; the production values (1.5s/2.5s) are restored on cleanup. It does
 // not touch BridgePollers: the stub's Start wires that (the plugin duty,
-// PLAN.md §3.3) and Stop restores it.
+// ) and Stop restores it.
 func fastCadence(t *testing.T) {
 	t.Helper()
 	oldAfter, oldEvery := turn.RecordAfter, turn.RecordEvery
@@ -188,7 +188,7 @@ func TestOpenAskWaitCompletes(t *testing.T) {
 // A long Ask/Wait must survive past the 20s asleep threshold when the
 // browser is alive but the page has not finished streaming: with
 // turn.BridgePollers wired by the plugin (the stub's Start does this), the
-// turn ends completed via the record once the stream settles — never
+// turn ends completed via the record once the stream settles, never
 // bridge_asleep.
 func TestWaitSurvivesPastAsleepThreshold(t *testing.T) {
 	fastCadence(t)
@@ -196,7 +196,7 @@ func TestWaitSurvivesPastAsleepThreshold(t *testing.T) {
 	ctx := context.Background()
 	b := startStub(t, browserdriver.WithStreamDelay(21*time.Second))
 
-	// Plugin wiring (PLAN.md §3.3): pollers read "awake" while alive.
+	// Plugin wiring: pollers read "awake" while alive.
 	if p := turn.BridgePollers(); p == nil || *p == 0 {
 		t.Fatal("BridgePollers must report awake (>0) after Start")
 	}

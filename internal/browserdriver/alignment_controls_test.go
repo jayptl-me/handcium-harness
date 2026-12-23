@@ -6,7 +6,7 @@ import (
 	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 )
 
-// Unit 7 controls (the same-driver /check round-trips Unit 6 left NOT
+// Controls (the same-driver /check round-trips the cross-driver test left NOT
 // RUN): during alignment, leg 2 (chromedp -> playwright) read localStorage
 // back empty when chromedp launched the full Chromium binary. These
 // controls pin the writer/reader matrix at the aligned build:
@@ -54,7 +54,7 @@ func TestCrossDriverChromedpToRodControl(t *testing.T) {
 // Control C: playwright stamps, playwright checks. Isolates whether
 // playwright can read back localStorage at all across a restart at
 // the aligned build (it could, while its read of a chromedp-written
-// full-binary profile could not — the backend split in playwright.go).
+// full-binary profile could not: the backend split in playwright.go).
 func TestCrossDriverPlaywrightToPlaywrightControl(t *testing.T) {
 	token := "playwright-to-playwright"
 	stampURL, checkURL := startCrossFixture(t, token)

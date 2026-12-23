@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jayptl-me/handcium-harness/sites"
 	"github.com/jayptl-me/handcium-harness/internal/sysutil"
+	"github.com/jayptl-me/handcium-harness/sites"
 )
 
 // PacingLogPath (pacing.jsonl, one line per request) and PacingStatePath

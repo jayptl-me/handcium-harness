@@ -98,7 +98,7 @@ func buildSampleScript(spec sampleSpec) string {
 // be bound in the enclosing async IIFE.
 //
 // The confirmation is evidence-based (insight 74963e77): it captures the
-// pre-click state — composer text length, stop-button presence, URL — and
+// pre-click state, composer text length, stop-button presence, URL, and
 // passes only when a post-click read shows a delta: the composer cleared, a
 // stop button appeared that was not there before, or the URL changed. A static
 // pathname match would pass on every follow-up turn (the conversation URL

@@ -92,7 +92,7 @@ func (defaultCommands) Handle(text, mode string, switchMode func(string), status
 			}
 			line := "  " + padded + c.description
 			if c.hint != "" {
-				line += "  — " + c.hint
+				line += ": " + c.hint
 			}
 			lines = append(lines, line)
 		}

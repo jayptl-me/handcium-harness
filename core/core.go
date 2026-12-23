@@ -1,4 +1,4 @@
-// Package core: the small shared behaviours of the web-brain harness —
+// Package core: the small shared behaviours of the web-brain harness:
 // pacing, stuck rows, and native routing. Port of the matching dia-agent
 // modules, one file per module, state-file formats unchanged.
 //

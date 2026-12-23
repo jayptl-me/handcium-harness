@@ -17,7 +17,7 @@ import (
 
 // Site is one web chat product, as data. Normalise is the only behaviour a
 // site may own: it turns that product's record words into the two facts the
-// turn algorithm needs — done, and completion (stated vs unstated).
+// turn algorithm needs: done, and completion (stated vs unstated).
 type Site struct {
 	ID                string
 	Home              string
@@ -184,7 +184,7 @@ func anyLabel(names ...string) string {
 }
 
 // submitReady is a JS expression for "the composer's own submit button is
-// enabled" — Mistral's only honest witness; it has no testid.
+// enabled", Mistral's only honest witness; it has no testid.
 func submitReady() string {
 	return "(() => { const c = __COMPOSER__; if (!c) return false;" +
 		" const f = c.closest('form');" +

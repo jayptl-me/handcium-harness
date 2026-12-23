@@ -12,8 +12,8 @@ import (
 )
 
 // Redaction: secret-shaped runs become "<redacted: family>", never a prefix
-// of the value. Behind the named families sits one generic backstop — any
-// 32+ char URL-safe run mixing letters and digits — which over-redacts on
+// of the value. Behind the named families sits one generic backstop: any
+// 32+ char URL-safe run mixing letters and digits, which over-redacts on
 // purpose: a redacted digest is recoverable, a printed credential is not.
 // Go's RE2 has no lookahead or lookbehind, so the two Python patterns that
 // used them (openai sk- negative lookahead, path-span lookbehinds) are
@@ -280,7 +280,7 @@ func Redact(text string) string {
 	})
 	for _, family := range prefixedRes {
 		if family.name == "openai-key" {
-			// Python: sk-(?!ant-)... — never relabel an anthropic key.
+			// Python: sk-(?!ant-)...: never relabel an anthropic key.
 			out = family.re.ReplaceAllStringFunc(out, func(m string) string {
 				if strings.HasPrefix(m, "sk-ant-") {
 					return m

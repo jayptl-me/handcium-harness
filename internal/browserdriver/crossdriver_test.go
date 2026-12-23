@@ -14,22 +14,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jayptl-me/handcium-harness/turn"
 	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
+	"github.com/jayptl-me/handcium-harness/turn"
 )
 
-// Unit 6 (PLAN §5 step 3, D13): does a login profile created by one driver
+// Does a login profile created by one driver
 // survive being reopened by a DIFFERENT driver on the same profile dir?
 // D13 says survival is a hypothesis, not fact: cookie stores can be bound
 // to a browser build/identity, and a driver switch can itself trigger
 // re-auth. These tests prove or break it per driver pair, honestly.
 //
-// Fixture shape follows Units 2/4/5 (a cookie + a localStorage token), with
+// Fixture shape follows the other driver tests (a cookie + a localStorage token), with
 // two deliberate strengthenings/corrections: the stamp page (/stamp) sets
-// the token, the check page (/check) sets NOTHING — the Units 2/4/5
+// the token, the check page (/check) sets NOTHING: the other driver tests'
 // fixtures re-stamp on every load, so their same-driver read-back would
-// pass even if the profile were wiped between runs — and the cookie carries
-// max-age, like a real login cookie: the Units 2/4/5 session cookie (no
+// pass even if the profile were wiped between runs, and the cookie carries
+// max-age, like a real login cookie: the other driver tests' session cookie (no
 // expiry) is discarded when the browser session ends, driver switch or not,
 // so it cannot test whether the profile cookie store migrates. Here the
 // second driver only ever loads /check, so a lost profile reads back empty
@@ -81,7 +81,7 @@ func crossReadTab(t *testing.T, tab turn.Tab) (cookie, ls string) {
 }
 
 // crossStampAndStop starts b on the profile, loads /stamp, proves the token
-// landed, then Stops gracefully (the flush Units 2/4/5 rely on).
+// landed, then Stops gracefully (the flush the other tests rely on).
 func crossStampAndStop(t *testing.T, b browserdriver.Browser, stampURL, token string) (cookie, ls string) {
 	t.Helper()
 	ctx := context.Background()
@@ -314,7 +314,7 @@ func TestCrossDriverRodSIGKILLReopen(t *testing.T) {
 
 	b2 := browserdriver.NewRod(profile)
 	if err := b2.Start(ctx, false); err != nil {
-		t.Fatalf("SIGKILL probe: reopen WITHOUT lock cleanup failed: %v (profile entries after kill: %v) — stale lock needs cleanup", err, entriesAfterKill)
+		t.Fatalf("SIGKILL probe: reopen WITHOUT lock cleanup failed: %v (profile entries after kill: %v), stale lock needs cleanup", err, entriesAfterKill)
 	}
 	defer func() { _ = b2.Stop() }()
 	tab2, _, err := b2.Driver().Claim(ctx, checkURL, false, 0)

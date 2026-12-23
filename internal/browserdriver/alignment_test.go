@@ -10,18 +10,18 @@ import (
 	"github.com/jayptl-me/handcium-harness/internal/browserdriver"
 )
 
-// Unit 7 (build alignment): every driver must launch the SAME Chromium
+// Build alignment: every driver must launch the SAME Chromium
 // build, so a profile written by one driver stays readable by the next
-// (Unit 6 leg 3: playwright 156 wrote, rod 128 read the cookie back
-// empty; Unit 7 leg 2 at one version: the full binary's localStorage
+// (playwright 156 wrote, rod 128 read the cookie back
+// empty; at one version the full binary's localStorage
 // backend was invisible to playwright's headless-shell launch).
 // Headless, rod and chromedp resolve the bundled headless-shell
-// binary — the same file playwright's own headless launch uses — and
+// binary, the same file playwright's own headless launch uses, and
 // playwright reports its bundled full executable (same build/version;
 // headed, that full binary is what every driver launches). This test
-// starts each driver in turn — chromedp with the same explicit
+// starts each driver in turn: chromedp with the same explicit
 // rod-cache executable the other tests hand it, proving the aligned
-// binary wins — and asserts versions by running each reported
+// binary wins, and asserts versions by running each reported
 // executable's --version: all three equal, none empty.
 func TestAlignedChromiumAcrossDrivers(t *testing.T) {
 	ctx := context.Background()

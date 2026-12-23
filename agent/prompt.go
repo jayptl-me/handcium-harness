@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/jayptl-me/handcium-harness/hands"
+	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/loop"
 	"github.com/jayptl-me/handcium-harness/turn"
-	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 )
 
 // T3 wraps every user message in <user_request>…</user_request> carrying
@@ -61,7 +61,7 @@ func plain(err error) string {
 
 // statusLine is what the harness is doing, without asking the model. The
 // bridge phrase comes from the wired BridgeStatus (core tabdriver health:
-// a readable pollers count, the squatter case, or silence — three facts,
+// a readable pollers count, the squatter case, or silence: three facts,
 // never folded into one another).
 func (s *Server) statusLine(sessionID string) string {
 	awake := "not answering (the bridge is down)"
@@ -221,7 +221,7 @@ func (s *Server) conversationForReal(ctx context.Context, sessionID, cwd string)
 
 // ---- compaction -------------------------------------------------------------
 
-const compactPrompt = "Write a handover brief for a new chat that will continue this work. It must be enough for someone with no memory of this conversation to carry on correctly. Use these headings, and keep it under 400 words:\nWHAT WE ARE DOING — the goal, in one or two sentences.\nDONE — what is finished, with file paths or numbers where they exist.\nNEXT — the immediate next step.\nOPEN — anything undecided, blocked, or uncertain, said plainly.\nDo not write anything else. Do not call tools."
+const compactPrompt = "Write a handover brief for a new chat that will continue this work. It must be enough for someone with no memory of this conversation to carry on correctly. Use these headings, and keep it under 400 words:\nWHAT WE ARE DOING: the goal, in one or two sentences.\nDONE: what is finished, with file paths or numbers where they exist.\nNEXT: the immediate next step.\nOPEN: anything undecided, blocked, or uncertain, said plainly.\nDo not write anything else. Do not call tools."
 
 // compact summarises this chat into a fresh one. Two model turns; the old
 // tab closes only once the new chat has answered, so a failed compaction
@@ -420,7 +420,7 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		// The turn's note carries the remedy (another process may hold the
 		// bridge port); the generic branch would drop it.
 		remedy := strings.TrimSpace(result.Note)
-		remedy = strings.TrimSpace(strings.TrimPrefix(remedy, "—"))
+		remedy = strings.TrimSpace(strings.TrimPrefix(remedy, ":"))
 		if remedy == "" {
 			remedy = "the bridge port answered, but not in a readable form"
 		}

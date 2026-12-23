@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jayptl-me/handcium-harness/tabdriver"
 	"github.com/jayptl-me/handcium-harness/internal/lease"
+	"github.com/jayptl-me/handcium-harness/tabdriver"
 )
 
 func TestDriverStampsOwnerAndRequiresVerifiedAttach(t *testing.T) {
