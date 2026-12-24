@@ -278,6 +278,20 @@ func (s *oauthStore) registerClient(name string, redirectURIs []string, now time
 	defer s.mu.Unlock()
 	s.syncLocked()
 	s.cleanupLocked(now)
+	// A repeat registration with the same name and the same return addresses is
+	// the same public client, so hand back the one we already have. Setup's own
+	// check registers on every run: without this, each run would hold a live
+	// login and could never be evicted, so 50 runs would fill the store.
+	if name != "" {
+		if existing, ok := s.sameClientLocked(name, redirectURIs); ok {
+			existing.LastUsedAt = now
+			s.clients[existing.ID] = existing
+			if err := s.saveLocked(); err != nil {
+				return oauthClient{}, err
+			}
+			return existing, nil
+		}
+	}
 	for len(s.clients) >= maxStoredClients {
 		withLogin := make(map[string]bool, len(s.logins))
 		for _, l := range s.logins {
@@ -315,6 +329,27 @@ func (s *oauthStore) registerClient(name string, redirectURIs []string, now time
 		return oauthClient{}, err
 	}
 	return c, nil
+}
+
+// sameClientLocked finds a client with this exact name and return addresses.
+// Caller holds s.mu.
+func (s *oauthStore) sameClientLocked(name string, redirectURIs []string) (oauthClient, bool) {
+	for _, c := range s.clients {
+		if c.Name != name || len(c.RedirectURIs) != len(redirectURIs) {
+			continue
+		}
+		same := true
+		for i := range redirectURIs {
+			if c.RedirectURIs[i] != redirectURIs[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return c, true
+		}
+	}
+	return oauthClient{}, false
 }
 
 func (s *oauthStore) getClient(id string) (oauthClient, bool) {

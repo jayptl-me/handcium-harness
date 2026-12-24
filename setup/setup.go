@@ -654,6 +654,9 @@ func randomOAuthValue(n int) (string, error) {
 // using the owner token only as the approval passphrase, then initializes /mcp.
 // Every failure names the stage and HTTP status without printing secrets.
 func verifyOAuthMCP(ctx context.Context, pub, token string) CheckStep {
+	if u, err := url.Parse(strings.TrimSpace(pub)); err != nil || u.Scheme == "" || u.Host == "" {
+		return CheckStep{Name: "MCP handshake", OK: false, Detail: "OAuth setup: the public URL is not a usable address"}
+	}
 	c := &http.Client{
 		Timeout: 8 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {

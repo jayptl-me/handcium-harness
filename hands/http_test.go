@@ -1123,3 +1123,48 @@ func TestHTTPOwnersIsolateSessions(t *testing.T) {
 		t.Fatalf("B step_done(B) = %v, want ok", doneB)
 	}
 }
+
+func TestOAuthRegisterReusesTheSamePublicClient(t *testing.T) {
+	store := newOAuthStore(filepath.Join(t.TempDir(), "oauth.json"))
+	now := time.Now()
+	first, err := store.registerClient("Handcium Setup", []string{"https://claude.ai/api/mcp/auth_callback"}, now)
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	second, err := store.registerClient("Handcium Setup", []string{"https://claude.ai/api/mcp/auth_callback"}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("register again: %v", err)
+	}
+	if first.ID != second.ID {
+		t.Fatalf("repeat registration made a new client: %s then %s", first.ID, second.ID)
+	}
+	if !second.LastUsedAt.After(first.LastUsedAt) {
+		t.Fatalf("reuse did not touch LastUsedAt: %v then %v", first.LastUsedAt, second.LastUsedAt)
+	}
+	store.mu.Lock()
+	n := len(store.clients)
+	store.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("clients = %d, want 1", n)
+	}
+	other, err := store.registerClient("Handcium Setup", []string{"https://chat.mistral.ai/callback"}, now)
+	if err != nil {
+		t.Fatalf("register with another redirect: %v", err)
+	}
+	if other.ID == first.ID {
+		t.Fatal("a different return address must register a new client")
+	}
+	named, err := store.registerClient("Mistral Web", []string{"https://claude.ai/api/mcp/auth_callback"}, now)
+	if err != nil {
+		t.Fatalf("register with another name: %v", err)
+	}
+	if named.ID == first.ID {
+		t.Fatal("a different client name must register a new client")
+	}
+	store.mu.Lock()
+	n = len(store.clients)
+	store.mu.Unlock()
+	if n != 3 {
+		t.Fatalf("clients = %d, want 3", n)
+	}
+}

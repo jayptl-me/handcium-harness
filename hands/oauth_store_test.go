@@ -1,6 +1,7 @@
 package hands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,7 +101,10 @@ func TestOAuthStoreClientCapDropsOldestUnused(t *testing.T) {
 	now := time.Now()
 	ids := make([]string, 0, maxStoredClients)
 	for i := 0; i < maxStoredClients; i++ {
-		c, err := s.registerClient("client", []string{"https://claude.ai/cb"}, now.Add(time.Duration(i)*time.Second))
+		// Distinct names: an identical name and redirect list is the same client
+		// now (see TestOAuthRegisterReusesTheSamePublicClient), so the cap is
+		// exercised with genuinely different clients.
+		c, err := s.registerClient(fmt.Sprintf("client-%d", i), []string{"https://claude.ai/cb"}, now.Add(time.Duration(i)*time.Second))
 		if err != nil {
 			t.Fatalf("registerClient %d: %v", i, err)
 		}
