@@ -1263,6 +1263,46 @@ func TestFinishJobEvictsOldestFirst(t *testing.T) {
 	}
 }
 
+// TestOwnerJobTablesAreCapped keeps a long-lived door from holding one job table
+// per login for ever, and proves a table with a live job is never dropped.
+func TestOwnerJobTablesAreCapped(t *testing.T) {
+	resetJobs := func() {
+		jobs.Lock()
+		jobs.owners = map[string]*jobTable{}
+		jobs.Unlock()
+	}
+	resetJobs()
+	t.Cleanup(resetJobs)
+
+	jobs.Lock()
+	jobTableLocked("owner-busy").m["job_live"] = &job{}
+	jobs.Unlock()
+
+	for i := 0; i < maxOwnerJobTables+4; i++ {
+		owner := fmt.Sprintf("owner-%02d", i)
+		id := fmt.Sprintf("job_%02d", i)
+		code := 0
+		jobs.Lock()
+		j := &job{done: &code}
+		jobTableLocked(owner).m[id] = j
+		jobs.Unlock()
+		finishJob(owner, id, j)
+	}
+
+	jobs.Lock()
+	defer jobs.Unlock()
+	if len(jobs.owners) > maxOwnerJobTables {
+		t.Fatalf("job tables = %d, want at most %d", len(jobs.owners), maxOwnerJobTables)
+	}
+	if _, ok := jobs.owners["owner-busy"]; !ok {
+		t.Fatal("an owner with a live job lost its table")
+	}
+	newest := fmt.Sprintf("owner-%02d", maxOwnerJobTables+3)
+	if _, ok := jobs.owners[newest]; !ok {
+		t.Fatalf("the newest owner %s is missing", newest)
+	}
+}
+
 func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	ctx, _ := testCtx(t)
 	resetJobs := func() {

@@ -252,17 +252,55 @@ var jobs = struct {
 	owners map[string]*jobTable
 }{owners: map[string]*jobTable{}}
 
+// maxOwnerJobTables caps how many owners keep a job table, so a long-lived door
+// does not accumulate one table per login for ever.
+const maxOwnerJobTables = 32
+
 // jobTableLocked returns owner's table, creating it if needed. Caller holds jobs.
 func jobTableLocked(owner string) *jobTable {
 	if jobs.owners == nil {
 		jobs.owners = map[string]*jobTable{}
 	}
-	t := jobs.owners[owner]
-	if t == nil {
-		t = &jobTable{m: map[string]*job{}}
-		jobs.owners[owner] = t
+	if t := jobs.owners[owner]; t != nil {
+		return t
 	}
+	if len(jobs.owners) >= maxOwnerJobTables {
+		pruneIdleOwnerLocked()
+	}
+	t := &jobTable{m: map[string]*job{}}
+	jobs.owners[owner] = t
 	return t
+}
+
+// pruneIdleOwnerLocked forgets one owner's table when that owner has nothing
+// running. A table with a live job is never dropped, and the ownerless stdio
+// table stays. The choice is the lowest owner id, so the outcome is repeatable.
+func pruneIdleOwnerLocked() {
+	drop := ""
+	for owner, t := range jobs.owners {
+		if owner == "" || t == nil {
+			continue
+		}
+		busy := false
+		for _, j := range t.m {
+			j.mu.Lock()
+			running := j.done == nil
+			j.mu.Unlock()
+			if running {
+				busy = true
+				break
+			}
+		}
+		if busy {
+			continue
+		}
+		if drop == "" || owner < drop {
+			drop = owner
+		}
+	}
+	if drop != "" {
+		delete(jobs.owners, drop)
+	}
 }
 
 // RunOnce runs argv (or a shell string) once; past timeoutS it becomes a

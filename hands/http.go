@@ -278,7 +278,7 @@ func writeTokenResponse(w http.ResponseWriter, accessToken, refreshToken, scope 
 // endpoints so web chats like Claude.ai and Mistral Le Chat can connect with
 // zero third-party auth service.
 func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
-	base, err := ResolveServerConfig(cfg.SessionID, cfg.CWD)
+	srv, err := NewServer(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -290,24 +290,14 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	registerOAuthStore(store)
 	registerLimiter := newOAuthRateLimiter(oauthRateBurst, oauthRateWindow)
 	authorizeLimiter := newOAuthRateLimiter(oauthRateBurst, oauthRateWindow)
-	var serversMu sync.Mutex
-	ownerServers := map[string]*mcp.Server{}
+	// One server serves every approved caller: the owner travels in the request
+	// context (withOwner in the protected handler), so the tools already answer
+	// for the caller alone. A per-owner server instance would add nothing and
+	// would have to be reaped.
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		owner := ownerFrom(r.Context())
-		if owner == "" {
+		if ownerFrom(r.Context()) == "" {
 			return nil
 		}
-		serversMu.Lock()
-		defer serversMu.Unlock()
-		if srv := ownerServers[owner]; srv != nil {
-			return srv
-		}
-		srv, err := NewServer(ServerConfig{SessionID: base.SessionID, CWD: base.CWD})
-		if err != nil {
-			logLine(fmt.Sprintf("could not build a session for an approved login: reason=%s", reasonOfErr(err)))
-			return nil
-		}
-		ownerServers[owner] = srv
 		return srv
 	}, &mcp.StreamableHTTPOptions{
 		Stateless: true,
