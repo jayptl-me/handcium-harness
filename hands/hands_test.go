@@ -3,6 +3,7 @@ package hands
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -1211,6 +1212,57 @@ func TestLogsNeverContainUserText(t *testing.T) {
 	}
 }
 
+// TestFinishJobEvictsOldestFirst pins the eviction order without any
+// processes, so the cap's contract is tested rather than a scheduling accident.
+func TestFinishJobEvictsOldestFirst(t *testing.T) {
+	jobs.Lock()
+	jobs.m = map[string]*job{}
+	jobs.finished = nil
+	jobs.Unlock()
+	t.Cleanup(func() {
+		jobs.Lock()
+		jobs.m = map[string]*job{}
+		jobs.finished = nil
+		jobs.Unlock()
+	})
+
+	dir := t.TempDir()
+	ids := make([]string, 0, maxFinishedJobs+1)
+	for i := 0; i <= maxFinishedJobs; i++ {
+		id := fmt.Sprintf("job_unit_%02d", i)
+		path := filepath.Join(dir, id+".out")
+		if err := os.WriteFile(path, []byte(id), 0o644); err != nil {
+			t.Fatalf("write %s: %v", id, err)
+		}
+		jobs.Lock()
+		jobs.m[id] = &job{path: path}
+		jobs.Unlock()
+		ids = append(ids, id)
+		finishJob(id, jobs.m[id])
+	}
+
+	jobs.Lock()
+	defer jobs.Unlock()
+	if len(jobs.m) != maxFinishedJobs {
+		t.Fatalf("tracked jobs = %d, want %d", len(jobs.m), maxFinishedJobs)
+	}
+	if len(jobs.finished) != maxFinishedJobs {
+		t.Fatalf("finished list = %d, want %d", len(jobs.finished), maxFinishedJobs)
+	}
+	if _, there := jobs.m[ids[0]]; there {
+		t.Fatalf("first finished job %s was not evicted", ids[0])
+	}
+	if _, err := os.Stat(filepath.Join(dir, ids[0]+".out")); !os.IsNotExist(err) {
+		t.Fatalf("evicted job output still on disk: %v", err)
+	}
+	if jobs.finished[0] != ids[1] {
+		t.Fatalf("finished list starts at %s, want %s", jobs.finished[0], ids[1])
+	}
+	if _, there := jobs.m[ids[maxFinishedJobs]]; !there {
+		t.Fatalf("newest job %s was evicted", ids[maxFinishedJobs])
+	}
+}
+
 func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	ctx, _ := testCtx(t)
 	jobs.Lock()
@@ -1242,11 +1294,30 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 		ids = append(ids, id)
 		paths = append(paths, j.path)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	// Completion order is not start order: macOS happily finishes job 3 before
+	// job 2, so which job went is derived, not assumed. The eviction order
+	// itself is pinned by TestFinishJobEvictsOldestFirst, which needs no
+	// processes and cannot flake.
+	pathByID := make(map[string]string, n)
+	for i, id := range ids {
+		pathByID[id] = paths[i]
+	}
+	evicted := func() []string {
 		jobs.Lock()
-		_, stillThere := jobs.m[ids[0]]
-		tracked := len(jobs.m)
+		defer jobs.Unlock()
+		out := make([]string, 0, 1)
+		for _, id := range ids {
+			if _, ok := jobs.m[id]; !ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		tracked := 0
+		jobs.Lock()
+		tracked = len(jobs.m)
 		last := jobs.m[ids[n-1]]
 		jobs.Unlock()
 		lastDone := false
@@ -1255,23 +1326,26 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 			lastDone = last.done != nil
 			last.mu.Unlock()
 		}
-		if !stillThere && tracked == maxFinishedJobs && lastDone {
-			break
+		gone := evicted()
+		if tracked == maxFinishedJobs && len(gone) == 1 && lastDone {
+			if _, err := os.Stat(pathByID[gone[0]]); os.IsNotExist(err) {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("jobs settled at tracked=%d evicted=%d newest_done=%v; want %d tracked and exactly 1 evicted",
+				tracked, len(gone), lastDone, maxFinishedJobs)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	jobs.Lock()
-	_, stillThere := jobs.m[ids[0]]
 	tracked := len(jobs.m)
 	jobs.Unlock()
-	if stillThere {
-		t.Fatalf("oldest job %s was not evicted", ids[0])
-	}
 	if tracked != maxFinishedJobs {
 		t.Fatalf("tracked jobs = %d, want %d", tracked, maxFinishedJobs)
 	}
-	if _, err := os.Stat(paths[0]); !os.IsNotExist(err) {
-		t.Fatalf("evicted job output still on disk: %v", err)
+	if gone := evicted(); len(gone) != 1 {
+		t.Fatalf("evicted %d jobs, want exactly 1: %v", len(gone), gone)
 	}
 	out := JobOutput(ids[n-1], 10)
 	if out["running"] != false {
