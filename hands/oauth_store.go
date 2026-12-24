@@ -524,9 +524,12 @@ func (s *oauthStore) rotateRefresh(refreshToken, clientID string, now time.Time)
 	return accessToken, newRefresh, nil
 }
 
-func (s *oauthStore) validToken(tok string, now time.Time) bool {
+// authenticate checks a Bearer token and returns the stored login identity
+// that owns it, or ("", false). The login ID is the only owner identity; it
+// cannot be chosen by a request header.
+func (s *oauthStore) authenticate(tok string, now time.Time) (string, bool) {
 	if tok == "" {
-		return false
+		return "", false
 	}
 	h := hashToken(tok)
 	s.mu.Lock()
@@ -544,10 +547,15 @@ func (s *oauthStore) validToken(tok string, now time.Time) bool {
 				c.LastUsedAt = now
 				s.clients[l.ClientID] = c
 			}
-			return true
+			return l.ID, true
 		}
 	}
-	return false
+	return "", false
+}
+
+func (s *oauthStore) validToken(tok string, now time.Time) bool {
+	_, ok := s.authenticate(tok, now)
+	return ok
 }
 
 func (s *oauthStore) approvalLocked(key string, now time.Time) bool {

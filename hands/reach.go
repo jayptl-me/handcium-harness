@@ -210,35 +210,36 @@ func inAllowedRoot(roots []string, p string) bool {
 // AllowExpiry is when this session's fresh grant expires, or the zero time
 // when there is no valid grant for this session and folder.
 func AllowExpiry(ctx context.Context) time.Time {
-	session := ctxSession(ctx)
-	if session == "" {
+	sessions := allowSessionIDs(ctx)
+	if len(sessions) == 0 {
 		return time.Time{}
 	}
-	g, ok := readAllowTable(AllowPath())[session]
-	if !ok {
-		return time.Time{}
-	}
+	table := readAllowTable(AllowPath())
 	now := float64(time.Now().UnixMicro()) / 1e6
-	if g.Expires <= now || strings.TrimSpace(g.CWD) == "" {
-		return time.Time{}
+	for _, session := range sessions {
+		g, ok := table[session]
+		if !ok || g.Expires <= now || strings.TrimSpace(g.CWD) == "" {
+			continue
+		}
+		named, err := realPath(g.CWD)
+		if err != nil {
+			continue
+		}
+		root, err := WorkingDir(ctx)
+		if err != nil {
+			continue
+		}
+		root, err = realPath(root)
+		if err != nil || named != root {
+			continue
+		}
+		exp := g.Expires
+		if capExp := now + MaxGrantDuration.Seconds(); exp > capExp {
+			exp = capExp
+		}
+		return time.UnixMilli(int64(exp * 1000))
 	}
-	named, err := realPath(g.CWD)
-	if err != nil {
-		return time.Time{}
-	}
-	root, err := WorkingDir(ctx)
-	if err != nil {
-		return time.Time{}
-	}
-	root, err = realPath(root)
-	if err != nil || named != root {
-		return time.Time{}
-	}
-	exp := g.Expires
-	if capExp := now + MaxGrantDuration.Seconds(); exp > capExp {
-		exp = capExp
-	}
-	return time.UnixMilli(int64(exp * 1000))
+	return time.Time{}
 }
 
 func isGitInternalPath(p string) bool {

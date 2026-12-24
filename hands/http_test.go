@@ -901,3 +901,225 @@ func TestRequestOriginIgnoresForwardedHeadersByDefault(t *testing.T) {
 		t.Fatalf("configured origin = %q, want the configured value", got)
 	}
 }
+
+// mcpToolCall sends one tools/call to the stateless Streamable HTTP door and
+// decodes the tool's JSON result from either an SSE data line or a plain JSON
+// response. It returns the decoded result map and the raw HTTP body.
+func mcpToolCall(t *testing.T, base, bearer, name string, args map[string]any) (map[string]any, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      name,
+			"arguments": args,
+		},
+	})
+	req, _ := http.NewRequest(http.MethodPost, base+"/mcp", bytes.NewReader(body))
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	rawBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s /mcp status = %d body=%s", name, resp.StatusCode, rawBody)
+	}
+	raw := rawBody
+	if bytes.Contains(rawBody, []byte("data:")) {
+		for _, line := range strings.Split(string(rawBody), "\n") {
+			if strings.HasPrefix(line, "data:") {
+				raw = []byte(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+				break
+			}
+		}
+	}
+	var msg struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("%s decode %q: %v", name, raw, err)
+	}
+	if msg.Error != nil {
+		t.Fatalf("%s JSON-RPC error: %v", name, msg.Error)
+	}
+	if len(msg.Result.Content) == 0 {
+		t.Fatalf("%s response has no content: %s", name, rawBody)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(msg.Result.Content[0].Text), &out); err != nil {
+		t.Fatalf("%s tool text is not JSON: %q", name, msg.Result.Content[0].Text)
+	}
+	return out, string(rawBody)
+}
+
+// resultCount reads an integer count from a decoded JSON tool result.
+func resultCount(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+	return -1
+}
+
+func TestHTTPOwnersIsolateSessions(t *testing.T) {
+	withMode(t, "trusted")
+	stateRoot := t.TempDir()
+	cwd := t.TempDir()
+	allowPath := filepath.Join(stateRoot, "allow.json")
+	t.Setenv("HANDCIUM_STATE_PATH", filepath.Join(stateRoot, "state.json"))
+	t.Setenv("HANDCIUM_ALLOW_PATH", allowPath)
+	t.Setenv("HANDCIUM_RELATED_PATH", filepath.Join(stateRoot, "related.json"))
+	if err := os.WriteFile(filepath.Join(cwd, "id.txt"), []byte("http-cwd"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := "owner-http-secret-token-123456"
+	h, err := NewHTTPHandler(ServerConfig{SessionID: "hands-http", CWD: cwd}, HTTPConfig{
+		Addr:      "127.0.0.1:0",
+		Token:     secret,
+		PublicURL: "https://mac.tailnet.ts.net",
+		StorePath: filepath.Join(stateRoot, "oauth.json"),
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPHandler: %v", err)
+	}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+
+	// The door's base session grant mirrors `web on`: it covers approved
+	// owners on the door's folder. Per-owner grant isolation is tested in
+	// TestOwnersKeepOwnWorkingFolderAndGrants.
+	seed := map[string]allowGrant{
+		"hands-http": {
+			CWD:     cwd,
+			Expires: float64(time.Now().Add(15 * time.Minute).Unix()),
+			Allow:   []string{"run", "write"},
+		},
+	}
+	seedBytes, _ := json.Marshal(seed)
+	if err := os.WriteFile(allowPath, seedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	redirect := "https://claude.ai/api/mcp/auth_callback"
+	loginA := fullLogin(t, ts.URL, secret, redirect)
+	loginB := fullLogin(t, ts.URL, secret, redirect)
+
+	// Both approved owners have a working server through the same door.
+	readA, _ := mcpToolCall(t, ts.URL, loginA.AccessToken, "read_file", map[string]any{"path": "id.txt"})
+	if readA["ok"] != true || !strings.Contains(jsonString(readA), "http-cwd") {
+		t.Fatalf("A read_file = %v", readA)
+	}
+	readB, _ := mcpToolCall(t, ts.URL, loginB.AccessToken, "read_file", map[string]any{"path": "id.txt"})
+	if readB["ok"] != true || !strings.Contains(jsonString(readB), "http-cwd") {
+		t.Fatalf("B read_file = %v", readB)
+	}
+
+	// A starts a background job that prints a secret.
+	runA, _ := mcpToolCall(t, ts.URL, loginA.AccessToken, "run_command", map[string]any{
+		"command": "printf 'SECRET-HTTP-JOB-A\\n'; sleep 1.2", "timeout_s": 0.2,
+	})
+	jobA, _ := runA["job"].(string)
+	if runA["ok"] != true || jobA == "" {
+		t.Fatalf("A run_command = %v, want a job", runA)
+	}
+	// B cannot read A's job, and the refusal carries no A content.
+	refusedJob, refusedJobBody := mcpToolCall(t, ts.URL, loginB.AccessToken, "job_output", map[string]any{"job_id": jobA, "tail_lines": 100})
+	if refusedJob["ok"] != false || !strings.Contains(jsonString(refusedJob), "not yours") {
+		t.Fatalf("B job_output(A) = %v, want not yours", refusedJob)
+	}
+	if strings.Contains(refusedJobBody, "SECRET-HTTP-JOB-A") || strings.Contains(refusedJobBody, cwd) {
+		t.Fatalf("B job refusal leaked A content: %s", refusedJobBody)
+	}
+	// A can read its own job output.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, _ := mcpToolCall(t, ts.URL, loginA.AccessToken, "job_output", map[string]any{"job_id": jobA, "tail_lines": 100})
+		if out["ok"] != true {
+			t.Fatalf("A job_output(A) = %v", out)
+		}
+		if txt, _ := out["output"].(string); strings.Contains(txt, "SECRET-HTTP-JOB-A") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("A never saw own job output: %v", out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// A hands over a step; B cannot see or mark it.
+	stepA, _ := mcpToolCall(t, ts.URL, loginA.AccessToken, "step_for_you", map[string]any{
+		"command": "echo SECRET-HTTP-STEP-A", "expect": "expect-HTTP-A", "why": "A only",
+	})
+	idA, _ := stepA["id"].(string)
+	if stepA["ok"] != true || idA == "" {
+		t.Fatalf("A step_for_you = %v", stepA)
+	}
+	waitB, waitBBody := mcpToolCall(t, ts.URL, loginB.AccessToken, "waiting_steps", map[string]any{})
+	if waitB["ok"] != true || resultCount(waitB["count"]) != 0 {
+		t.Fatalf("B waiting_steps = %v, want 0", waitB)
+	}
+	for _, leak := range []string{idA, "SECRET-HTTP-STEP-A", "expect-HTTP-A"} {
+		if strings.Contains(waitBBody, leak) {
+			t.Fatalf("B waiting_steps leaked %q: %s", leak, waitBBody)
+		}
+	}
+	refusedStep, refusedStepBody := mcpToolCall(t, ts.URL, loginB.AccessToken, "step_done", map[string]any{
+		"step_id": idA, "result": "B tampered",
+	})
+	if refusedStep["ok"] != false || !strings.Contains(jsonString(refusedStep), "not yours") {
+		t.Fatalf("B step_done(A) = %v, want not yours", refusedStep)
+	}
+	if strings.Contains(refusedStepBody, "SECRET-HTTP-STEP-A") || strings.Contains(refusedStepBody, "expect-HTTP-A") {
+		t.Fatalf("B step_done refusal leaked A content: %s", refusedStepBody)
+	}
+
+	// A still sees its own step and can mark it done.
+	waitA, _ := mcpToolCall(t, ts.URL, loginA.AccessToken, "waiting_steps", map[string]any{})
+	if waitA["ok"] != true || resultCount(waitA["count"]) != 1 || !strings.Contains(jsonString(waitA), idA) {
+		t.Fatalf("A waiting_steps = %v, want own step %s", waitA, idA)
+	}
+	doneA, _ := mcpToolCall(t, ts.URL, loginA.AccessToken, "step_done", map[string]any{
+		"step_id": idA, "result": "A did it",
+	})
+	if doneA["ok"] != true {
+		t.Fatalf("A step_done(A) = %v, want ok", doneA)
+	}
+
+	// B has its own empty waiting list and can make and mark its own step.
+	waitBAfter, _ := mcpToolCall(t, ts.URL, loginB.AccessToken, "waiting_steps", map[string]any{})
+	if waitBAfter["ok"] != true || resultCount(waitBAfter["count"]) != 0 {
+		t.Fatalf("B waiting_steps after A done = %v, want 0", waitBAfter)
+	}
+	stepB, _ := mcpToolCall(t, ts.URL, loginB.AccessToken, "step_for_you", map[string]any{
+		"command": "echo SECRET-HTTP-STEP-B", "expect": "expect-HTTP-B",
+	})
+	idB, _ := stepB["id"].(string)
+	if stepB["ok"] != true || idB == "" {
+		t.Fatalf("B step_for_you = %v", stepB)
+	}
+	waitA2, waitA2Body := mcpToolCall(t, ts.URL, loginA.AccessToken, "waiting_steps", map[string]any{})
+	if waitA2["ok"] != true || resultCount(waitA2["count"]) != 0 || strings.Contains(waitA2Body, idB) || strings.Contains(waitA2Body, "SECRET-HTTP-STEP-B") {
+		t.Fatalf("A waiting_steps saw B's step: %v body=%s", waitA2, waitA2Body)
+	}
+	doneB, _ := mcpToolCall(t, ts.URL, loginB.AccessToken, "step_done", map[string]any{
+		"step_id": idB, "result": "B did it",
+	})
+	if doneB["ok"] != true {
+		t.Fatalf("B step_done(B) = %v, want ok", doneB)
+	}
+}

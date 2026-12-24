@@ -393,7 +393,7 @@ func TestGrantCapAndExpiryStopsBackgroundJob(t *testing.T) {
 	}
 	deadline := time.Now().Add(7 * time.Second)
 	for time.Now().Before(deadline) {
-		out := JobOutput(jobID, 10)
+		out := JobOutput(ctx, jobID, 10)
 		if out["running"] == false {
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatalf("expired grant's job kept running and wrote %s", marker)

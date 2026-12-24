@@ -278,7 +278,7 @@ func writeTokenResponse(w http.ResponseWriter, accessToken, refreshToken, scope 
 // endpoints so web chats like Claude.ai and Mistral Le Chat can connect with
 // zero third-party auth service.
 func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
-	srv, err := NewServer(cfg)
+	base, err := ResolveServerConfig(cfg.SessionID, cfg.CWD)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,24 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	registerOAuthStore(store)
 	registerLimiter := newOAuthRateLimiter(oauthRateBurst, oauthRateWindow)
 	authorizeLimiter := newOAuthRateLimiter(oauthRateBurst, oauthRateWindow)
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+	var serversMu sync.Mutex
+	ownerServers := map[string]*mcp.Server{}
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		owner := ownerFrom(r.Context())
+		if owner == "" {
+			return nil
+		}
+		serversMu.Lock()
+		defer serversMu.Unlock()
+		if srv := ownerServers[owner]; srv != nil {
+			return srv
+		}
+		srv, err := NewServer(ServerConfig{SessionID: base.SessionID, CWD: base.CWD})
+		if err != nil {
+			logLine(fmt.Sprintf("could not build a session for an approved login: reason=%s", reasonOfErr(err)))
+			return nil
+		}
+		ownerServers[owner] = srv
 		return srv
 	}, &mcp.StreamableHTTPOptions{
 		Stateless: true,
@@ -299,11 +316,6 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 		// every /mcp request.
 		DisableLocalhostProtection: true,
 	})
-
-	isAuthorized := func(r *http.Request) bool {
-		tok := bearerFromHeader(r)
-		return store.validToken(tok, time.Now())
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -596,12 +608,14 @@ func NewHTTPHandler(cfg ServerConfig, hcfg HTTPConfig) (http.Handler, error) {
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isAuthorized(r) {
+		owner, ok := store.authenticate(bearerFromHeader(r), time.Now())
+		if !ok {
 			origin := requestOrigin(r, hc.PublicURL, hc.TrustForwarded)
 			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource"`, origin))
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 			return
 		}
+		r = r.WithContext(withOwner(r.Context(), owner))
 		r.Body = http.MaxBytesReader(w, r.Body, maxMCPBody)
 		mcpHandler.ServeHTTP(w, r)
 	})

@@ -240,11 +240,30 @@ type job struct {
 // and on disk; the oldest finished job is evicted past this.
 const maxFinishedJobs = 50
 
-var jobs = struct {
-	sync.Mutex
+type jobTable struct {
 	m        map[string]*job
 	finished []string
-}{m: map[string]*job{}}
+}
+
+// jobs keeps one table per owner (the OAuth login id, or "" for stdio and
+// direct in-process calls). One owner cannot read or evict another's jobs.
+var jobs = struct {
+	sync.Mutex
+	owners map[string]*jobTable
+}{owners: map[string]*jobTable{}}
+
+// jobTableLocked returns owner's table, creating it if needed. Caller holds jobs.
+func jobTableLocked(owner string) *jobTable {
+	if jobs.owners == nil {
+		jobs.owners = map[string]*jobTable{}
+	}
+	t := jobs.owners[owner]
+	if t == nil {
+		t = &jobTable{m: map[string]*job{}}
+		jobs.owners[owner] = t
+	}
+	return t
+}
 
 // RunOnce runs argv (or a shell string) once; past timeoutS it becomes a
 // background job. Polling is a ticker, not Python's tight loop.
@@ -325,10 +344,11 @@ func runOnceWithSandbox(ctx context.Context, argvOrShell string, timeoutS float6
 }
 
 func registerJob(ctx context.Context, cmd *exec.Cmd, outPath string, out *os.File, doneCh chan struct{}, timeoutS float64) map[string]any {
+	owner := ownerFrom(ctx)
 	jobID := sysutil.RandID("job_", 5)
 	j := &job{cmd: cmd, path: outPath, started: time.Now(), doneCh: doneCh, expires: AllowExpiry(ctx)}
 	jobs.Lock()
-	jobs.m[jobID] = j
+	jobTableLocked(owner).m[jobID] = j
 	jobs.Unlock()
 	if !j.expires.IsZero() {
 		go func() {
@@ -362,7 +382,7 @@ func registerJob(ctx context.Context, cmd *exec.Cmd, outPath string, out *os.Fil
 		j.done = &code
 		j.mu.Unlock()
 		out.Close()
-		finishJob(jobID, j)
+		finishJob(owner, jobID, j)
 	}()
 	return map[string]any{
 		"ok": true, "job": jobID,
@@ -370,18 +390,19 @@ func registerJob(ctx context.Context, cmd *exec.Cmd, outPath string, out *os.Fil
 	}
 }
 
-func finishJob(jobID string, j *job) {
+func finishJob(owner, jobID string, j *job) {
 	jobs.Lock()
 	defer jobs.Unlock()
-	jobs.finished = append(jobs.finished, jobID)
-	for len(jobs.finished) > maxFinishedJobs {
-		oldID := jobs.finished[0]
-		jobs.finished = jobs.finished[1:]
-		old := jobs.m[oldID]
+	t := jobTableLocked(owner)
+	t.finished = append(t.finished, jobID)
+	for len(t.finished) > maxFinishedJobs {
+		oldID := t.finished[0]
+		t.finished = t.finished[1:]
+		old := t.m[oldID]
 		if old == nil {
 			continue
 		}
-		delete(jobs.m, oldID)
+		delete(t.m, oldID)
 		old.mu.Lock()
 		p := old.path
 		old.path = ""
@@ -392,11 +413,33 @@ func finishJob(jobID string, j *job) {
 	}
 }
 
-func JobOutput(jobID string, tailLines int) map[string]any {
+// JobOutput reads a job this caller owns. A job belonging to another owner is
+// refused without revealing its output, path, command or timing.
+func JobOutput(ctx context.Context, jobID string, tailLines int) map[string]any {
+	owner := ownerFrom(ctx)
 	jobs.Lock()
-	j := jobs.m[jobID]
+	t := jobs.owners[owner]
+	var j *job
+	if t != nil {
+		j = t.m[jobID]
+	}
+	otherOwner := false
+	if j == nil {
+		for o, ot := range jobs.owners {
+			if o == owner || ot == nil {
+				continue
+			}
+			if _, ok := ot.m[jobID]; ok {
+				otherOwner = true
+				break
+			}
+		}
+	}
 	jobs.Unlock()
 	if j == nil {
+		if otherOwner {
+			return map[string]any{"ok": false, "error": fmt.Sprintf("job %q is not yours", jobID)}
+		}
 		return map[string]any{"ok": false, "error": fmt.Sprintf("unknown job %q (this process keeps jobs only in memory; a server restart loses them)", jobID)}
 	}
 	j.mu.Lock()
@@ -842,10 +885,15 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 		return nil, err
 	}
 	ident := time.Now().Format("20060102-150405") + "-" + sysutil.RandHex(3)
+	owner := ownerFrom(ctx)
 	record := map[string]any{
 		"id": ident, "at": time.Now().Format("2006-01-02T15:04:05"), "cwd": wd,
 		"command": command, "folder": folder, "expect": expect,
 		"why": strings.TrimSpace(why), "status": "waiting", "doneAt": nil, "result": "",
+	}
+	// Local stdio calls have no owner and keep the old record shape.
+	if owner != "" {
+		record["owner"] = owner
 	}
 	if err := os.MkdirAll(stepsDir(), 0o755); err != nil {
 		return map[string]any{"ok": false, "ran": false, "error": fmt.Sprintf("the step could not be recorded (%v)", err)}, nil
@@ -876,8 +924,13 @@ func StepForYou(ctx context.Context, command, folder, expect, why string) (map[s
 
 var stepIDPattern = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$`)
 
+func stepOwner(record map[string]any) string {
+	owner, _ := record["owner"].(string)
+	return owner
+}
+
 // StepDone marks a handed-over step done or failed.
-func StepDone(stepID, result string, failed bool) map[string]any {
+func StepDone(ctx context.Context, stepID, result string, failed bool) map[string]any {
 	stepID = strings.TrimSpace(stepID)
 	if stepID == "" {
 		return map[string]any{"ok": false, "error": "which step? pass the `step_id` from step_for_you"}
@@ -908,6 +961,10 @@ func StepDone(stepID, result string, failed bool) map[string]any {
 	if json.Unmarshal(data, &record) != nil {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("that step could not be read (%s)", stepID)}
 	}
+	if stepOwner(record) != ownerFrom(ctx) {
+		logLine(fmt.Sprintf("step_done: %s refused reason=not_owner", stepID))
+		return map[string]any{"ok": false, "error": fmt.Sprintf("step %q is not yours; nothing was marked", stepID)}
+	}
 	if failed {
 		record["status"] = "failed"
 	} else {
@@ -926,8 +983,10 @@ func StepDone(stepID, result string, failed bool) map[string]any {
 	return map[string]any{"ok": true, "step": record}
 }
 
-// WaitingSteps lists every step still waiting on the user, newest last.
-func WaitingSteps() map[string]any {
+// WaitingSteps lists every step still waiting on this caller, newest last.
+// Steps made by another owner are never listed.
+func WaitingSteps(ctx context.Context) map[string]any {
+	owner := ownerFrom(ctx)
 	out := []any{}
 	entries, err := os.ReadDir(stepsDir())
 	if err == nil {
@@ -951,7 +1010,7 @@ func WaitingSteps() map[string]any {
 			if json.Unmarshal(data, &record) != nil {
 				continue
 			}
-			if record["status"] == "waiting" {
+			if record["status"] == "waiting" && stepOwner(record) == owner {
 				out = append(out, record)
 			}
 		}
@@ -1117,7 +1176,7 @@ func dispatch(ctx context.Context, name string, args map[string]any) (map[string
 	case "run_command":
 		return RunCommand(ctx, argStr(args, "command"), argFloat(args, "timeout_s", 100)), nil
 	case "job_output":
-		return JobOutput(argStr(args, "job_id"), argInt(args, "tail_lines", 400)), nil
+		return JobOutput(ctx, argStr(args, "job_id"), argInt(args, "tail_lines", 400)), nil
 	case "box":
 		action := argStr(args, "action")
 		if action == "" {
@@ -1149,9 +1208,9 @@ func dispatch(ctx context.Context, name string, args map[string]any) (map[string
 	case "step_for_you":
 		return StepForYou(ctx, argStr(args, "command"), argStr(args, "folder"), argStr(args, "expect"), argStr(args, "why"))
 	case "step_done":
-		return StepDone(argStr(args, "step_id"), argStr(args, "result"), argBool(args, "failed", false)), nil
+		return StepDone(ctx, argStr(args, "step_id"), argStr(args, "result"), argBool(args, "failed", false)), nil
 	case "waiting_steps":
-		return WaitingSteps(), nil
+		return WaitingSteps(ctx), nil
 	case "spawn_lane":
 		if LanesImpl == nil {
 			return map[string]any{"ok": false, "error": "lanes are not available in this process"}, nil

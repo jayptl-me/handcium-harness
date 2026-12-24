@@ -107,6 +107,29 @@ func logLine(msg string) {
 
 type ctxKey struct{}
 
+type ownerKey struct{}
+
+// withOwner records the authenticated OAuth login that owns this call. Only the
+// HTTP auth layer sets it from the stored login; a header or tool argument can
+// never choose an owner. It uses its own context key so WithContext in the MCP
+// server wrapper does not replace it.
+func withOwner(ctx context.Context, owner string) context.Context {
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ownerKey{}, owner)
+}
+
+func ownerFrom(ctx context.Context) string {
+	if ctx != nil {
+		if v, ok := ctx.Value(ownerKey{}).(string); ok {
+			return v
+		}
+	}
+	return ""
+}
+
 // SessionCtx carries one thread's folder and id, replacing Python's
 // threading.local: prompts run on their own goroutines, so a process-wide
 // value would let one thread's write land in another thread's project.
@@ -160,7 +183,7 @@ func SetWorkingDir(path string) {
 // SetSession says which thread this process serves.
 func SetSession(id string) { fallbackSession.Store(id) }
 
-func ctxSession(ctx context.Context) string {
+func baseSession(ctx context.Context) string {
 	if id := sessionFrom(ctx).SessionID; id != "" {
 		return id
 	}
@@ -168,6 +191,39 @@ func ctxSession(ctx context.Context) string {
 		return v.(string)
 	}
 	return ""
+}
+
+func sessionForOwner(session, owner string) string {
+	if owner == "" {
+		return session
+	}
+	if session == "" {
+		return owner
+	}
+	return session + ":" + owner
+}
+
+func ctxSession(ctx context.Context) string {
+	return sessionForOwner(baseSession(ctx), ownerFrom(ctx))
+}
+
+// allowSessionIDs are the grant-table keys that apply to ctx: the caller's own
+// owner-scoped session first, then the door's base session written by
+// `web on` for the whole door. Another owner's session is never listed.
+func allowSessionIDs(ctx context.Context) []string {
+	base := baseSession(ctx)
+	owner := ownerFrom(ctx)
+	if owner == "" {
+		if base == "" {
+			return nil
+		}
+		return []string{base}
+	}
+	own := sessionForOwner(base, owner)
+	if base == "" || base == own {
+		return []string{own}
+	}
+	return []string{own, base}
 }
 
 // WorkingDir is this thread's bound folder, or an explicit error if no
@@ -529,41 +585,41 @@ func readAllowTable(path string) map[string]allowGrant {
 // working directory, or nothing. Fails closed: empty session, missing,
 // unreadable, expired, or other-folder grants grant nil.
 func AllowGrants(ctx context.Context) map[string]bool {
-	session := ctxSession(ctx)
-	if session == "" {
+	sessions := allowSessionIDs(ctx)
+	if len(sessions) == 0 {
 		return nil
 	}
 	table := readAllowTable(AllowPath())
-	g, ok := table[session]
-	if !ok {
-		return nil
+	for _, session := range sessions {
+		g, ok := table[session]
+		if !ok {
+			continue
+		}
+		if g.Expires < float64(time.Now().UnixMicro())/1e6 {
+			continue
+		}
+		if strings.TrimSpace(g.CWD) == "" {
+			continue
+		}
+		named, err := realPath(g.CWD)
+		if err != nil {
+			continue
+		}
+		root, err := WorkingDir(ctx)
+		if err != nil {
+			continue
+		}
+		root, err = realPath(root)
+		if err != nil || named != root {
+			continue
+		}
+		out := map[string]bool{}
+		for _, a := range g.Allow {
+			out[a] = true
+		}
+		return out
 	}
-	if g.Expires < float64(time.Now().UnixMicro())/1e6 {
-		return nil
-	}
-	if strings.TrimSpace(g.CWD) == "" {
-		return nil
-	}
-	named, err := realPath(g.CWD)
-	if err != nil {
-		return nil
-	}
-	root, err := WorkingDir(ctx)
-	if err != nil {
-		return nil
-	}
-	root, err = realPath(root)
-	if err != nil {
-		return nil
-	}
-	if named != root {
-		return nil
-	}
-	out := map[string]bool{}
-	for _, a := range g.Allow {
-		out[a] = true
-	}
-	return out
+	return nil
 }
 
 // ---- which folder needs no click --------------------------------------------

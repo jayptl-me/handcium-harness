@@ -61,7 +61,7 @@ func TestClosingADoorEndsItsJobs(t *testing.T) {
 		t.Fatalf("no job: %v", res)
 	}
 	jobs.Lock()
-	j := jobs.m[id]
+	j := jobs.owners[""].m[id]
 	jobs.Unlock()
 	StopRunning()
 	select {

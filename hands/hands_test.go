@@ -114,16 +114,16 @@ func TestStepForYouNeverRuns(t *testing.T) {
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("step_for_you must never execute its command")
 	}
-	steps := WaitingSteps()
+	steps := WaitingSteps(ctx)
 	if steps["count"] != 1 {
 		t.Fatalf("waiting = %v", steps)
 	}
 	id, _ := res["id"].(string)
-	done := StepDone(id, "saw it", false)
+	done := StepDone(ctx, id, "saw it", false)
 	if done["ok"] != true {
 		t.Fatalf("step_done = %v", done)
 	}
-	if WaitingSteps()["count"] != 0 {
+	if WaitingSteps(ctx)["count"] != 0 {
 		t.Fatal("done step must leave the waiting list")
 	}
 }
@@ -138,7 +138,7 @@ func TestRunCommandJobSplit(t *testing.T) {
 	}
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
-		out := JobOutput(jobID, 10)
+		out := JobOutput(ctx, jobID, 10)
 		if out["running"] == false {
 			if !strings.Contains(out["output"].(string), "hi-done") {
 				t.Fatalf("job output = %v", out)
@@ -229,7 +229,7 @@ func TestAutoOKNeverApprovesAddRelatedFolder(t *testing.T) {
 }
 
 func TestStepDoneRejectsTraversalAndSymlinks(t *testing.T) {
-	_, dir := testCtx(t)
+	ctx, dir := testCtx(t)
 	outsideDir := t.TempDir()
 	outsideFile := filepath.Join(outsideDir, "victim.json")
 	orig := `{"status":"waiting","secret":"keep"}`
@@ -270,7 +270,7 @@ func TestStepDoneRejectsTraversalAndSymlinks(t *testing.T) {
 		validID, // symlink pointing outside stepsDir
 	}
 	for _, id := range badIDs {
-		res := StepDone(id, "pwned", false)
+		res := StepDone(ctx, id, "pwned", false)
 		if res["ok"] != false {
 			t.Fatalf("StepDone(%q) must fail, got %v", id, res)
 		}
@@ -582,7 +582,7 @@ func TestInBuildFolderAndAutoOK(t *testing.T) {
 }
 
 func TestStepDoneTraversalRejected(t *testing.T) {
-	_, dir := testCtx(t)
+	ctx, dir := testCtx(t)
 	stateFile := filepath.Join(dir, "state.json")
 	allowFile := filepath.Join(dir, "allow.json")
 	origState := `{"hands":{"cwd":"/tmp/original"}}`
@@ -611,7 +611,7 @@ func TestStepDoneTraversalRejected(t *testing.T) {
 	}
 	for _, id := range badIDs {
 		t.Run("bad_id_"+id, func(t *testing.T) {
-			res := StepDone(id, "tampered", false)
+			res := StepDone(ctx, id, "tampered", false)
 			if res["ok"] != false {
 				t.Fatalf("StepDone(%q) = %v, want ok=false", id, res)
 			}
@@ -1140,7 +1140,7 @@ func TestRunOnceLogPermissions(t *testing.T) {
 		t.Fatalf("expected background job, got %v", res)
 	}
 	jobs.Lock()
-	j := jobs.m[jobID]
+	j := jobs.owners[""].m[jobID]
 	jobs.Unlock()
 	if j == nil {
 		t.Fatalf("job %s not tracked", jobID)
@@ -1215,16 +1215,13 @@ func TestLogsNeverContainUserText(t *testing.T) {
 // TestFinishJobEvictsOldestFirst pins the eviction order without any
 // processes, so the cap's contract is tested rather than a scheduling accident.
 func TestFinishJobEvictsOldestFirst(t *testing.T) {
-	jobs.Lock()
-	jobs.m = map[string]*job{}
-	jobs.finished = nil
-	jobs.Unlock()
-	t.Cleanup(func() {
+	resetJobs := func() {
 		jobs.Lock()
-		jobs.m = map[string]*job{}
-		jobs.finished = nil
+		jobs.owners = map[string]*jobTable{}
 		jobs.Unlock()
-	})
+	}
+	resetJobs()
+	t.Cleanup(resetJobs)
 
 	dir := t.TempDir()
 	ids := make([]string, 0, maxFinishedJobs+1)
@@ -1235,46 +1232,46 @@ func TestFinishJobEvictsOldestFirst(t *testing.T) {
 			t.Fatalf("write %s: %v", id, err)
 		}
 		jobs.Lock()
-		jobs.m[id] = &job{path: path}
+		tbl := jobTableLocked("")
+		tbl.m[id] = &job{path: path}
+		j := tbl.m[id]
 		jobs.Unlock()
 		ids = append(ids, id)
-		finishJob(id, jobs.m[id])
+		finishJob("", id, j)
 	}
 
 	jobs.Lock()
 	defer jobs.Unlock()
-	if len(jobs.m) != maxFinishedJobs {
-		t.Fatalf("tracked jobs = %d, want %d", len(jobs.m), maxFinishedJobs)
+	tbl := jobs.owners[""]
+	if len(tbl.m) != maxFinishedJobs {
+		t.Fatalf("tracked jobs = %d, want %d", len(tbl.m), maxFinishedJobs)
 	}
-	if len(jobs.finished) != maxFinishedJobs {
-		t.Fatalf("finished list = %d, want %d", len(jobs.finished), maxFinishedJobs)
+	if len(tbl.finished) != maxFinishedJobs {
+		t.Fatalf("finished list = %d, want %d", len(tbl.finished), maxFinishedJobs)
 	}
-	if _, there := jobs.m[ids[0]]; there {
+	if _, there := tbl.m[ids[0]]; there {
 		t.Fatalf("first finished job %s was not evicted", ids[0])
 	}
 	if _, err := os.Stat(filepath.Join(dir, ids[0]+".out")); !os.IsNotExist(err) {
 		t.Fatalf("evicted job output still on disk: %v", err)
 	}
-	if jobs.finished[0] != ids[1] {
-		t.Fatalf("finished list starts at %s, want %s", jobs.finished[0], ids[1])
+	if tbl.finished[0] != ids[1] {
+		t.Fatalf("finished list starts at %s, want %s", tbl.finished[0], ids[1])
 	}
-	if _, there := jobs.m[ids[maxFinishedJobs]]; !there {
+	if _, there := tbl.m[ids[maxFinishedJobs]]; !there {
 		t.Fatalf("newest job %s was evicted", ids[maxFinishedJobs])
 	}
 }
 
 func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	ctx, _ := testCtx(t)
-	jobs.Lock()
-	jobs.m = map[string]*job{}
-	jobs.finished = nil
-	jobs.Unlock()
-	t.Cleanup(func() {
+	resetJobs := func() {
 		jobs.Lock()
-		jobs.m = map[string]*job{}
-		jobs.finished = nil
+		jobs.owners = map[string]*jobTable{}
 		jobs.Unlock()
-	})
+	}
+	resetJobs()
+	t.Cleanup(resetJobs)
 
 	const n = maxFinishedJobs + 1
 	ids := make([]string, 0, n)
@@ -1286,7 +1283,7 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 			t.Fatalf("job %d = %v", i, res)
 		}
 		jobs.Lock()
-		j := jobs.m[id]
+		j := jobs.owners[""].m[id]
 		jobs.Unlock()
 		if j == nil {
 			t.Fatalf("job %s not tracked", id)
@@ -1305,9 +1302,10 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	evicted := func() []string {
 		jobs.Lock()
 		defer jobs.Unlock()
+		tbl := jobs.owners[""]
 		out := make([]string, 0, 1)
 		for _, id := range ids {
-			if _, ok := jobs.m[id]; !ok {
+			if _, ok := tbl.m[id]; !ok {
 				out = append(out, id)
 			}
 		}
@@ -1315,10 +1313,10 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		tracked := 0
 		jobs.Lock()
-		tracked = len(jobs.m)
-		last := jobs.m[ids[n-1]]
+		tbl := jobs.owners[""]
+		tracked := len(tbl.m)
+		last := tbl.m[ids[n-1]]
 		jobs.Unlock()
 		lastDone := false
 		if last != nil {
@@ -1339,7 +1337,7 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	jobs.Lock()
-	tracked := len(jobs.m)
+	tracked := len(jobs.owners[""].m)
 	jobs.Unlock()
 	if tracked != maxFinishedJobs {
 		t.Fatalf("tracked jobs = %d, want %d", tracked, maxFinishedJobs)
@@ -1347,7 +1345,7 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	if gone := evicted(); len(gone) != 1 {
 		t.Fatalf("evicted %d jobs, want exactly 1: %v", len(gone), gone)
 	}
-	out := JobOutput(ids[n-1], 10)
+	out := JobOutput(ctx, ids[n-1], 10)
 	if out["running"] != false {
 		t.Fatalf("newest job still running: %v", out)
 	}
@@ -1361,20 +1359,20 @@ func TestFinishedJobsCappedAndEvictedOutputRemoved(t *testing.T) {
 	}
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if JobOutput(printID, 10)["running"] == false {
+		if JobOutput(ctx, printID, 10)["running"] == false {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	first := JobOutput(printID, 2)
-	second := JobOutput(printID, 2)
+	first := JobOutput(ctx, printID, 2)
+	second := JobOutput(ctx, printID, 2)
 	if first["output"] == "" {
 		t.Fatalf("first read of a printed job came back empty")
 	}
 	if first["output"] != second["output"] {
 		t.Fatalf("second read differs:\nfirst=%q\nsecond=%q", first["output"], second["output"])
 	}
-	more := JobOutput(printID, 50)
+	more := JobOutput(ctx, printID, 50)
 	text, _ := more["output"].(string)
 	if !strings.Contains(text, "one") || !strings.Contains(text, "three") {
 		t.Fatalf("asking for more lines after a short read lost the start: %q", text)
