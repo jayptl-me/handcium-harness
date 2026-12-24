@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -621,28 +626,184 @@ func Verify(ctx context.Context, port int, publicURL, tokenPath string) []CheckS
 		steps = append(steps, CheckStep{Name: "Auth gate", OK: false, Detail: err.Error()})
 	}
 
-	// 4. Authenticated /mcp initialize must return 200 + serverInfo
+	// 4. Authenticated /mcp initialize must return 200 + serverInfo.
+	// The raw config token is only the OAuth approval passphrase, never a
+	// Bearer token on /mcp, so trade it for a real access token first.
 	tokBytes, err := os.ReadFile(tokenPath)
 	if err != nil {
 		steps = append(steps, CheckStep{Name: "MCP handshake", OK: false, Detail: "Could not read token file"})
 		return steps
 	}
-	tok := strings.TrimSpace(string(tokBytes))
-	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"handcium-setup","version":"0.1.0"}}}`
-	reqA, _ := http.NewRequestWithContext(ctx, http.MethodPost, pub+"/mcp", strings.NewReader(initBody))
-	reqA.Header.Set("Authorization", "Bearer "+tok)
-	reqA.Header.Set("Content-Type", "application/json")
-	reqA.Header.Set("Accept", "application/json, text/event-stream")
-	if resp, err := c.Do(reqA); err == nil {
-		var buf bytes.Buffer
-		_, _ = buf.ReadFrom(resp.Body)
-		_ = resp.Body.Close()
-		ok := resp.StatusCode == 200 && strings.Contains(buf.String(), `"serverInfo"`)
-		steps = append(steps, CheckStep{Name: "MCP handshake", OK: ok, Status: resp.StatusCode, Detail: "Streamable HTTP initialize succeeded"})
-	} else {
-		steps = append(steps, CheckStep{Name: "MCP handshake", OK: false, Detail: err.Error()})
-	}
+	steps = append(steps, verifyOAuthMCP(ctx, pub, strings.TrimSpace(string(tokBytes))))
 	return steps
+}
+
+const verifyRedirectURI = "https://claude.ai/api/mcp/auth_callback"
+
+var verifyCSRFRE = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+
+func randomOAuthValue(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// verifyOAuthMCP walks the same OAuth 2.1 + PKCE flow a real MCP client uses,
+// using the owner token only as the approval passphrase, then initializes /mcp.
+// Every failure names the stage and HTTP status without printing secrets.
+func verifyOAuthMCP(ctx context.Context, pub, token string) CheckStep {
+	c := &http.Client{
+		Timeout: 8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	fail := func(status int, stage string) CheckStep {
+		return CheckStep{Name: "MCP handshake", OK: false, Status: status, Detail: fmt.Sprintf("%s: HTTP %d", stage, status)}
+	}
+	failErr := func(stage string, err error) CheckStep {
+		return CheckStep{Name: "MCP handshake", OK: false, Detail: fmt.Sprintf("%s: %v", stage, err)}
+	}
+	readClose := func(resp *http.Response) []byte {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		return b
+	}
+
+	verifier, err := randomOAuthValue(32)
+	if err != nil {
+		return failErr("OAuth setup", err)
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	state, err := randomOAuthValue(16)
+	if err != nil {
+		return failErr("OAuth setup", err)
+	}
+
+	// Stage 1: register a throwaway client.
+	regBody := fmt.Sprintf(`{"redirect_uris":[%q],"client_name":"Handcium Setup"}`, verifyRedirectURI)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, pub+"/oauth/register", strings.NewReader(regBody))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return failErr("OAuth register", err)
+	}
+	body := readClose(resp)
+	if resp.StatusCode != http.StatusCreated {
+		return fail(resp.StatusCode, "OAuth register")
+	}
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	if json.Unmarshal(body, &reg) != nil || reg.ClientID == "" {
+		return fail(resp.StatusCode, "OAuth register (missing client_id)")
+	}
+
+	// Stage 2: load the approval page and read its CSRF value.
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {reg.ClientID},
+		"redirect_uri":          {verifyRedirectURI},
+		"state":                 {state},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"scope":                 {"offline_access"},
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, pub+"/oauth/authorize?"+q.Encode(), nil)
+	resp, err = c.Do(req)
+	if err != nil {
+		return failErr("OAuth authorize page", err)
+	}
+	body = readClose(resp)
+	if resp.StatusCode != http.StatusOK {
+		return fail(resp.StatusCode, "OAuth authorize page")
+	}
+	m := verifyCSRFRE.FindSubmatch(body)
+	if len(m) != 2 || len(m[1]) == 0 {
+		return fail(resp.StatusCode, "OAuth authorize page (missing CSRF)")
+	}
+	csrf := string(m[1])
+
+	// Stage 3: approve with the token file as the passphrase; capture the code
+	// from the redirect without following it.
+	form := url.Values{
+		"client_id":             {reg.ClientID},
+		"redirect_uri":          {verifyRedirectURI},
+		"state":                 {state},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"csrf":                  {csrf},
+		"token":                 {token},
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodPost, pub+"/oauth/authorize", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err = c.Do(req)
+	if err != nil {
+		return failErr("OAuth approve", err)
+	}
+	_ = readClose(resp)
+	if resp.StatusCode != http.StatusFound {
+		stage := "OAuth approve"
+		if resp.StatusCode == http.StatusUnauthorized {
+			stage = "OAuth approve (passphrase rejected)"
+		}
+		return fail(resp.StatusCode, stage)
+	}
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		return fail(resp.StatusCode, "OAuth approve (bad redirect)")
+	}
+	code := loc.Query().Get("code")
+	if code == "" || loc.Query().Get("state") != state {
+		return fail(resp.StatusCode, "OAuth approve (missing code)")
+	}
+
+	// Stage 4: exchange the code plus PKCE verifier for an access token.
+	tokForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"client_id":     {reg.ClientID},
+		"redirect_uri":  {verifyRedirectURI},
+		"code_verifier": {verifier},
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodPost, pub+"/oauth/token", strings.NewReader(tokForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err = c.Do(req)
+	if err != nil {
+		return failErr("OAuth token exchange", err)
+	}
+	body = readClose(resp)
+	if resp.StatusCode != http.StatusOK {
+		return fail(resp.StatusCode, "OAuth token exchange")
+	}
+	var tokResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if json.Unmarshal(body, &tokResp) != nil || tokResp.AccessToken == "" {
+		return fail(resp.StatusCode, "OAuth token exchange (missing access_token)")
+	}
+
+	// Stage 5: initialize /mcp with the OAuth access token.
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"handcium-setup","version":"0.1.0"}}}`
+	req, _ = http.NewRequestWithContext(ctx, http.MethodPost, pub+"/mcp", strings.NewReader(initBody))
+	req.Header.Set("Authorization", "Bearer "+tokResp.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err = c.Do(req)
+	if err != nil {
+		return failErr("MCP initialize", err)
+	}
+	body = readClose(resp)
+	if resp.StatusCode != http.StatusOK {
+		return fail(resp.StatusCode, "MCP initialize")
+	}
+	if !strings.Contains(string(body), `"serverInfo"`) {
+		return fail(resp.StatusCode, "MCP initialize (missing serverInfo)")
+	}
+	return CheckStep{Name: "MCP handshake", OK: true, Status: resp.StatusCode, Detail: "Streamable HTTP initialize succeeded"}
 }
 
 func xmlEscape(s string) string {
