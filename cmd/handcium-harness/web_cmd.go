@@ -60,7 +60,47 @@ var (
 	webIsTimer    = defaultWebIsTimer
 	webExec       = os.Executable
 	webStateDir   = defaultWebStateDir
+	webFunnelStat = defaultWebFunnelStat
+	webFunnelOff  = defaultWebFunnelOff
 )
+
+// The public funnel outlives the jobs it points at. Leaving it on after "off"
+// publishes a dead port to the internet, so "off" has to take it down too.
+func defaultWebFunnelStat(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "tailscale", "funnel", "status").CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return "", errors.New(msg)
+		}
+		return "", err
+	}
+	return string(out), nil
+}
+
+func defaultWebFunnelOff(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "tailscale", "funnel", "--https=443", "off").CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return errors.New(msg)
+		}
+		return err
+	}
+	return nil
+}
+
+// funnelDoorPort says which door port the 443 funnel forwards to, if any.
+func funnelDoorPort(ctx context.Context) (int, bool) {
+	out, err := webFunnelStat(ctx)
+	if err != nil {
+		return 0, false
+	}
+	for _, d := range webDoors {
+		if strings.Contains(out, fmt.Sprintf("127.0.0.1:%d", d.Port)) {
+			return d.Port, true
+		}
+	}
+	return 0, false
+}
 
 func defaultWebStateDir() string {
 	if p := os.Getenv("HANDCIUM_WEB_DIR"); p != "" {
@@ -341,6 +381,19 @@ func performWebOff(ctx context.Context, printDetails bool) {
 		} else {
 			fmt.Printf("job %s not running\n", d.Label)
 		}
+	}
+	if port, ok := funnelDoorPort(ctx); ok {
+		err := webFunnelOff(ctx)
+		if printDetails {
+			switch {
+			case err != nil:
+				fmt.Printf("public funnel still on: %v\n", err)
+			default:
+				fmt.Printf("turned off the public funnel (was port %d)\n", port)
+			}
+		}
+	} else if printDetails {
+		fmt.Println("no public funnel to turn off")
 	}
 	removed := removeWebGrants(sessions)
 	if printDetails {

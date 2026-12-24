@@ -32,6 +32,9 @@ type webFixture struct {
 	nextPID       int
 	killed        []int
 	allowCalls    [][]string
+	funnelStat    string
+	funnelOffed   int
+	funnelOffErr  error
 	bootstrapFn   func(ctx context.Context, uid, plist string) error
 	bootoutFn     func(ctx context.Context, uid, label string) error
 	allowFn       func(ctx context.Context, args []string) int
@@ -60,6 +63,7 @@ func newWebFixture(t *testing.T) *webFixture {
 	origAllow, origHealth := webAllow, webHealth
 	origBootstrap, origBootout := webBootstrap, webBootout
 	origStartTimer, origKill, origIsTimer := webStartTimer, webKill, webIsTimer
+	origFunnelStat, origFunnelOff := webFunnelStat, webFunnelOff
 	webIsTimer = func(int) bool { return true }
 	f.originalAllow = webAllow
 	t.Cleanup(func() {
@@ -68,6 +72,7 @@ func newWebFixture(t *testing.T) *webFixture {
 		webAllow, webHealth = origAllow, origHealth
 		webBootstrap, webBootout = origBootstrap, origBootout
 		webStartTimer, webKill, webIsTimer = origStartTimer, origKill, origIsTimer
+		webFunnelStat, webFunnelOff = origFunnelStat, origFunnelOff
 	})
 
 	webGOOS = "darwin"
@@ -109,6 +114,11 @@ func newWebFixture(t *testing.T) *webFixture {
 		f.timers = append(f.timers, at)
 		f.nextPID++
 		return f.nextPID, nil
+	}
+	webFunnelStat = func(ctx context.Context) (string, error) { return f.funnelStat, nil }
+	webFunnelOff = func(ctx context.Context) error {
+		f.funnelOffed++
+		return f.funnelOffErr
 	}
 	webKill = func(pid int) error {
 		f.killed = append(f.killed, pid)
@@ -439,6 +449,57 @@ func TestWebOffAlreadyOff(t *testing.T) {
 	}
 	if !strings.Contains(out, "no timer running") {
 		t.Fatalf("stdout %q should say no timer running", out)
+	}
+}
+
+func TestWebOffTurnsOffTheFunnelPointingAtADoor(t *testing.T) {
+	f := newWebFixture(t)
+	f.writeAllPlists()
+	f.funnelStat = "https://mac.tailnet.ts.net (Funnel on)\n" +
+		"|-- / proxy http://127.0.0.1:9888\n"
+
+	code, out, errOut := f.run("web", "off")
+	if code != 0 {
+		t.Fatalf("web off = %d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if f.funnelOffed != 1 {
+		t.Fatalf("funnel off calls = %d, want 1", f.funnelOffed)
+	}
+	if !strings.Contains(out, "turned off the public funnel (was port 9888)") {
+		t.Fatalf("stdout %q should say the funnel went off", out)
+	}
+}
+
+func TestWebOffLeavesAFunnelThatIsNotOurs(t *testing.T) {
+	f := newWebFixture(t)
+	f.writeAllPlists()
+	f.funnelStat = "https://mac.tailnet.ts.net (Funnel on)\n" +
+		"|-- / proxy http://127.0.0.1:3773\n"
+
+	code, out, errOut := f.run("web", "off")
+	if code != 0 {
+		t.Fatalf("web off = %d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if f.funnelOffed != 0 {
+		t.Fatalf("funnel off calls = %d, want 0", f.funnelOffed)
+	}
+	if !strings.Contains(out, "no public funnel to turn off") {
+		t.Fatalf("stdout %q should say nothing was funneled", out)
+	}
+}
+
+func TestWebOffSaysWhenTheFunnelWouldNotGo(t *testing.T) {
+	f := newWebFixture(t)
+	f.writeAllPlists()
+	f.funnelStat = "|-- / proxy http://127.0.0.1:8080\n"
+	f.funnelOffErr = errors.New("tailscale: not logged in")
+
+	code, out, _ := f.run("web", "off")
+	if code != 0 {
+		t.Fatalf("web off = %d despite funnel error", code)
+	}
+	if !strings.Contains(out, "public funnel still on: tailscale: not logged in") {
+		t.Fatalf("stdout %q should report the failed funnel shutdown", out)
 	}
 }
 
