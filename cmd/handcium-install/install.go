@@ -153,13 +153,16 @@ func registerApps(ctx context.Context, root string) (string, error) {
 	cmd := exec.CommandContext(ctx, binary(root, "handcium"), "setup")
 	cmd.Dir = root
 	var output boundedOutput
+	// Setup output belongs to the external app and has no documented safe
+	// schema. Capture it to avoid deadlock, but never copy potentially
+	// sensitive process output into a browser response or a terminal.
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err := cmd.Run()
 	// Registration is deliberately delegated to the bundled app's one-shot
 	// setup command. The installer never rewrites Zed, editor, or other live app
 	// configuration files itself; a nonzero registration result is returned as
 	// a review item rather than replaced with a guessed configuration format.
-	return output.String(), err
+	return "", err
 }
 
 func installPayload(root string, data []byte) error {

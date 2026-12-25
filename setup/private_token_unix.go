@@ -16,5 +16,8 @@ func validPrivateTokenOwner(info os.FileInfo) error {
 	if info.Mode().Perm()&0o077 != 0 && !info.IsDir() {
 		return fmt.Errorf("the token must not be readable or writable by group or others")
 	}
+	if info.IsDir() && info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("the token directory must not be writable by group or others")
+	}
 	return nil
 }

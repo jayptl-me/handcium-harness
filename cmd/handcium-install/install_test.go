@@ -412,8 +412,8 @@ func TestRegisterAppsUsesOneShotBundledSetup(t *testing.T) {
 	recordPath := filepath.Join(root, "register-record.json")
 	t.Setenv("HANDCIUM_TEST_RECORD", recordPath)
 	output, err := registerApps(context.Background(), root)
-	if err != nil || !strings.Contains(output, "existing entries kept") {
-		t.Fatalf("registerApps = %q, %v", output, err)
+	if err != nil || output != "" {
+		t.Fatalf("registration forwarded opaque external output %q, err=%v", output, err)
 	}
 	var record struct {
 		Args []string `json:"args"`
