@@ -7,10 +7,10 @@ HANDCIUM_COMMIT=5ca35a51f2259b58b8b36771223174925faa0239
 TUNNEL_VERSION=v0.0.23
 TUNNEL_BASE=https://github.com/openai/tunnel-client/releases/download/$TUNNEL_VERSION
 DEFAULT_TARGETS=(
-  linux/amd64
-  darwin/arm64 darwin/amd64
-  linux/arm64
+  linux/amd64 linux/arm64
+  darwin/arm64
   windows/amd64 windows/arm64
+  darwin/amd64
 )
 
 # Official values from $TUNNEL_BASE/SHA256SUMS.txt. These are the supported
@@ -53,16 +53,25 @@ for target in "${TARGETS[@]}"; do
   fi
 done
 
-for tool in bash curl git go python3 tar sha256sum; do
+for tool in bash curl git go python3 tar; do
   command -v "$tool" >/dev/null || {
     printf 'required build tool not found: %s\n' "$tool" >&2
     exit 1
   }
 done
+if command -v sha256sum >/dev/null; then
+  checksum() { sha256sum "$@"; }
+elif command -v shasum >/dev/null; then
+  checksum() { shasum -a 256 "$@"; }
+else
+  printf 'required SHA-256 tool not found (sha256sum or shasum)\n' >&2
+  exit 1
+fi
 
 DIST=$ROOT/dist
 PAYLOAD=$ROOT/cmd/handcium-install/payload/package.zip
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/handcium-installer.XXXXXXXX")
+unset CURL_HOME NETRC
 cleanup() {
   local status=$?
   # The Go module cache deliberately marks its files read-only.
@@ -79,7 +88,7 @@ fetch() {
   local url=$1 output=$2
   curl -q --fail --silent --show-error --location \
     --proto '=https' --tlsv1.2 --max-time 300 --retry 3 --retry-delay 2 \
-    --output "$output" "$url"
+    --netrc-file /dev/null --output "$output" "$url"
 }
 
 # Build only tracked files at HEAD, rather than an arbitrary working directory.
@@ -95,15 +104,19 @@ mv "$SCRATCH/source/handcium-$HANDCIUM_COMMIT" "$SCRATCH/source/handcium"
 # Isolate all transient Go state and prevent local Go env files, private module
 # rules, VCS metadata, or host environment flags from influencing an artifact.
 export GOENV=off GOWORK=off GOFLAGS= CGO_ENABLED=0 GOTOOLCHAIN=local
-export GOPATH="$SCRATCH/cache/gopath" GOMODCACHE="$SCRATCH/cache/gopath/pkg/mod"
-export GOCACHE="$SCRATCH/cache/go-build" GOTMPDIR="$SCRATCH/tmp" GOTERM=off
+# An explicitly supplied cache is owned by the caller and can share verified
+# public module downloads with the pre-build tests and later package runs.
+# By default everything stays under, and is removed with, this run's scratch.
+PACKAGING_CACHE=${HANDCIUM_PACKAGING_CACHE:-$SCRATCH/cache}
+export GOPATH="$PACKAGING_CACHE/gopath" GOMODCACHE="$PACKAGING_CACHE/gopath/pkg/mod"
+export GOCACHE="$PACKAGING_CACHE/go-build" GOTMPDIR="$SCRATCH/tmp" GOTERM=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
 export GOPRIVATE= GONOPROXY= GONOSUMDB= GOTELEMETRY=off
 
 go_build() {
   local source=$1 package=$2 goos=$3 goarch=$4 output=$5
   (cd "$source" && GOOS="$goos" GOARCH="$goarch" \
-    go build -buildvcs=false -trimpath -ldflags='-s -w -buildid=' \
+    go build -p=2 -buildvcs=false -trimpath -ldflags='-s -w -buildid=' \
     -o "$output" "$package")
 }
 
@@ -268,7 +281,8 @@ make_payload() {
     printf 'Downloading OpenAI tunnel-client %s for %s\n' "$TUNNEL_VERSION" "$target"
     fetch "$TUNNEL_BASE/$(basename "$client_archive")" "$client_archive"
   fi
-  printf '%s  %s\n' "$(archive_sha256 "$target")" "$client_archive" | sha256sum -c -
+  actual_sum=$(checksum "$client_archive")
+  test "${actual_sum%% *}" = "$(archive_sha256 "$target")"
   extract_client "$client_archive" "$target" "$client_dir"
 
   go_build "$SCRATCH/source/handcium" ./cmd/handcium "$goos" "$goarch" "$stage/bin/handcium$suffix"
@@ -352,7 +366,7 @@ PY
 
 build_target() {
   local target=$1 goos=${1%/*} goarch=${1#*/}
-  local build_dir artifact installer
+  local build_dir artifact installer actual_sum
   printf '\n==> Building %s/%s\n' "$goos" "$goarch"
   build_dir=$SCRATCH/build/$target
   mkdir -p "$build_dir"
@@ -384,7 +398,9 @@ build_target() {
       chmod 0755 "$app/Contents/MacOS/Handcium"
       make_info_plist "$app/Contents/Info.plist"
       printf 'APPL????' >"$app/Contents/PkgInfo"
-      artifact=$DIST/Handcium-Setup-darwin-$goarch.zip
+      # Native ad-hoc signing is a separate hosted test on an extracted copy.
+      # An unsigned package is not Developer ID signed or notarized.
+      artifact=$DIST/Handcium-Setup-darwin-$goarch-unsigned.zip
       zip_tree "$app_stage" "$artifact.tmp"
       mv "$artifact.tmp" "$artifact"
       ;;
@@ -411,7 +427,12 @@ out = Path(sys.argv[1])
 artifacts = []
 for target in sys.argv[2:]:
     goos, arch = target.split('/')
-    suffix = '.zip' if goos == 'darwin' else '.exe' if goos == 'windows' else ''
+    if goos == 'darwin':
+        suffix = '-unsigned.zip'
+    elif goos == 'windows':
+        suffix = '.exe'
+    else:
+        suffix = ''
     path = out / f'Handcium-Setup-{goos}-{arch}{suffix}'
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     artifacts.append(f'{digest}  {path.name}')

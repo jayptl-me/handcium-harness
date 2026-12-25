@@ -1,0 +1,2 @@
+# Git for Windows may check out shell scripts as CRLF by default.
+/scripts/package-installer.sh text eol=lf

@@ -1,0 +1,139 @@
+name: Candidate Handcium hosted smoke
+
+on:
+  # Only an intentional candidate-branch push starts this workflow.
+  push:
+    branches:
+      - agent/one-click-installer-20261225
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: handcium-installer-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, goos: windows, goarch: amd64 }
+          - { runner: macos-latest, goos: darwin, goarch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOTOOLCHAIN: 'local'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run isolated installer unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/handcium-test.XXXXXXXX")"
+          trap 'chmod -R u+rwX "$scratch" 2>/dev/null || true; rm -rf -- "$scratch"' EXIT
+          mkdir -p "$scratch/home" "$scratch/appdata" "$scratch/local" "$scratch/tmp"
+          export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/appdata"
+          export APPDATA="$scratch/appdata" LOCALAPPDATA="$scratch/local" TMPDIR="$scratch/tmp"
+          go test -p=2 -count=1 ./cmd/handcium-install ./internal/sessiondeadline
+          git diff --exit-code
+      - name: Build native ${{ matrix.goos }}/${{ matrix.goarch }} candidate
+        shell: bash
+        run: |
+          bash -n scripts/package-installer.sh
+          ./scripts/package-installer.sh '${{ matrix.goos }}/${{ matrix.goarch }}'
+          git diff --exit-code
+      - name: Windows isolated install without a tunnel
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('handcium-smoke-' + [Guid]::NewGuid().ToString('N'))
+          $saved = @{}
+          foreach ($name in 'HOME','XDG_CONFIG_HOME','APPDATA','LOCALAPPDATA','TEMP','TMP') {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+          }
+          try {
+            New-Item -ItemType Directory -Path $root, "$root/home", "$root/appdata", "$root/local", "$root/tmp" -Force | Out-Null
+            $env:HOME = "$root/home"
+            $env:XDG_CONFIG_HOME = "$root/appdata"
+            $env:APPDATA = "$root/appdata"
+            $env:LOCALAPPDATA = "$root/local"
+            $env:TEMP = "$root/tmp"
+            $env:TMP = "$root/tmp"
+            $before = @(Get-Process -Name 'tunnel-client','cloudflared' -ErrorAction SilentlyContinue)
+            if ($before.Count -ne 0) { throw 'Unexpected tunnel process on the clean runner' }
+            & "$PWD/dist/Handcium-Setup-windows-amd64.exe" --install --destination "$root/installed"
+            if ($LASTEXITCODE -ne 0) { throw "Isolated install failed: $LASTEXITCODE" }
+            $json = "$root/installed/build.json" | Get-Content -Raw | ConvertFrom-Json
+            if ($json.target.goos -ne 'windows' -or $json.target.goarch -ne 'amd64') { throw 'Embedded build is not windows/amd64' }
+            foreach ($name in 'handcium.exe','handcium-harness.exe','tunnel-client.exe','cloudflared.exe') {
+              if (-not (Test-Path "$root/installed/bin/$name" -PathType Leaf)) { throw "Missing binary: $name" }
+            }
+            foreach ($name in 'extension/manifest.json','licenses/Handcium-LICENSE','licenses/OpenAI-tunnel-client-LICENSE','licenses/OpenAI-tunnel-client-THIRD-PARTY.txt') {
+              if (-not (Test-Path "$root/installed/$name" -PathType Leaf)) { throw "Missing payload file: $name" }
+            }
+            if (@(Get-Process -Name 'tunnel-client','cloudflared' -ErrorAction SilentlyContinue).Count -ne 0) { throw 'Installation started a tunnel process' }
+            (Get-FileHash -Algorithm SHA256 "$PWD/dist/Handcium-Setup-windows-amd64.exe").Hash.ToLowerInvariant()
+          }
+          finally {
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - name: macOS isolated install and test-copy ad-hoc signing
+        if: matrix.goos == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/handcium-mac-smoke.XXXXXXXX")"
+          trap 'chmod -R u+rwX "$scratch" 2>/dev/null || true; rm -rf -- "$scratch"' EXIT
+          mkdir -p "$scratch/home" "$scratch/tmp"
+          export HOME="$scratch/home" TMPDIR="$scratch/tmp"
+          if pgrep -x tunnel-client >/dev/null || pgrep -x cloudflared >/dev/null; then
+            printf 'Unexpected tunnel process on the clean runner\n' >&2
+            exit 1
+          fi
+          unzip -q dist/Handcium-Setup-darwin-arm64-unsigned.zip -d "$scratch"
+          app="$scratch/Handcium.app"
+          chmod 0700 "$app/Contents/MacOS/Handcium"
+          "$app/Contents/MacOS/Handcium" --install --destination "$scratch/installed"
+          test -f "$scratch/installed/extension/manifest.json"
+          test -f "$scratch/installed/licenses/OpenAI-tunnel-client-LICENSE"
+          test -x "$scratch/installed/bin/handcium"
+          test -x "$scratch/installed/bin/handcium-harness"
+          test -x "$scratch/installed/bin/tunnel-client"
+          test -x "$scratch/installed/bin/cloudflared"
+          if pgrep -x tunnel-client >/dev/null || pgrep -x cloudflared >/dev/null; then
+            printf 'Installation started a tunnel process\n' >&2
+            exit 1
+          fi
+          # Ad-hoc signing seals Info.plist/resources for local validation only.
+          # It needs no identity, keychain access, Gatekeeper change, or Apple
+          # notarization; this is explicitly not a distribution signature.
+          codesign --force --deep --timestamp=none --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E 'flags=.*\(adhoc\)|Signature=adhoc'
+          printf 'PASS: isolated install; no tunnel; outer app verified with test-copy ad-hoc signature (not notarized).\n'
+      - name: Upload only candidate build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: handcium-${{ matrix.goos }}-${{ matrix.goarch }}-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/Handcium-Setup-*.exe
+            dist/Handcium-Setup-*-unsigned.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
