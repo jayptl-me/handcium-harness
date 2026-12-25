@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: windows-latest, goos: windows, goarch: amd64 }
-          - { runner: macos-latest, goos: darwin, goarch: arm64 }
+          - { runner: windows-latest, goos: windows, goarch: amd64, artifact_kind: candidate }
+          - { runner: macos-latest, goos: darwin, goarch: arm64, artifact_kind: local-adhoc-test }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -126,14 +126,53 @@ jobs:
           codesign --force --deep --timestamp=none --sign - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign --display --verbose=2 "$app" 2>&1 | grep -E 'flags=.*\(adhoc\)|Signature=adhoc'
-          printf 'PASS: isolated install; no tunnel; outer app verified with test-copy ad-hoc signature (not notarized).\n'
+
+          # Archive the sealed, tested app itself. Do not upload the raw
+          # unsigned ZIP. Archive metadata preserves the executable mode.
+          test_zip="$PWD/dist/Handcium-Setup-darwin-arm64-local-adhoc-test.zip"
+          python3 - "$app" "$test_zip" <<'PY'
+          from pathlib import Path
+          import stat
+          import sys
+          import zipfile
+
+          app, output = Path(sys.argv[1]), sys.argv[2]
+          with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+              for path in sorted(app.rglob('*')):
+                  if path.is_symlink() or (not path.is_dir() and not path.is_file()):
+                      raise SystemExit(f'unsupported app entry: {path}')
+                  if path.is_dir():
+                      continue
+                  mode = 0o700 if path.parent.name == 'MacOS' else 0o600
+                  info = zipfile.ZipInfo(path.relative_to(app.parent).as_posix(), (1980, 1, 1, 0, 0, 0))
+                  info.create_system = 3
+                  info.external_attr = (stat.S_IFREG | mode) << 16
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  z.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          with zipfile.ZipFile(output) as z:
+              if z.testzip() is not None:
+                  raise SystemExit('corrupt ad-hoc test archive')
+          PY
+          mkdir "$scratch/repackaged"
+          unzip -q "$test_zip" -d "$scratch/repackaged"
+          repackaged_app="$scratch/repackaged/Handcium.app"
+          test -x "$repackaged_app/Contents/MacOS/Handcium"
+          cmp "$app/Contents/MacOS/Handcium" "$repackaged_app/Contents/MacOS/Handcium"
+          codesign --verify --deep --strict --verbose=2 "$repackaged_app"
+
+          test_zip_name=${test_zip##*/}
+          (cd dist && shasum -a 256 "$test_zip_name" > "$test_zip_name.sha256")
+          (cd dist && cp "$test_zip_name.sha256" SHA256SUMS)
+          (cd dist && shasum -a 256 -c "$test_zip_name.sha256")
+          printf 'PASS: ad-hoc test ZIP, not notarized or a public Gatekeeper/distribution release.\n'
       - name: Upload only candidate build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: handcium-${{ matrix.goos }}-${{ matrix.goarch }}-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          name: handcium-${{ matrix.goos }}-${{ matrix.goarch }}-${{ matrix.artifact_kind }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             dist/Handcium-Setup-*.exe
-            dist/Handcium-Setup-*-unsigned.zip
+            dist/Handcium-Setup-*-local-adhoc-test.zip
+            dist/Handcium-Setup-*-local-adhoc-test.zip.sha256
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
