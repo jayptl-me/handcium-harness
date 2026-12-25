@@ -32,7 +32,8 @@ usage() {
 Usage: scripts/package-installer.sh [GOOS/GOARCH ...]
 
 Build Linux amd64 first by default, then the other five supported targets.
-Artifacts are written to dist/. The embedded package used for the host Linux
+Artifacts are written to dist/ by default. Set HANDCIUM_INSTALLER_DIST to
+select a different output folder. The embedded package used for the host Linux
 build is restored to cmd/handcium-install/payload/package.zip afterwards.
 EOF
 }
@@ -68,7 +69,7 @@ else
   exit 1
 fi
 
-DIST=$ROOT/dist
+DIST=${HANDCIUM_INSTALLER_DIST:-$ROOT/dist}
 PAYLOAD=$ROOT/cmd/handcium-install/payload/package.zip
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/handcium-installer.XXXXXXXX")
 unset CURL_HOME NETRC

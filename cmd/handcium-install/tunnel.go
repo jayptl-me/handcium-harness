@@ -19,16 +19,18 @@ import (
 
 var profileName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 var errHTTPBoundProfile = errors.New("an existing HTTP-bound MCP main is unsupported: no profile or credential was read, no configuration was changed, and no remote session was opened; choose an existing stdio-compatible profile with no HTTP-bound MCP main")
+var errProfileDeclarationRequired = errors.New("existing profiles are refused until their binding is explicitly declared: use --stdio-profile only for an existing profile with no HTTP-bound MCP main; no profile was read and no remote session was opened")
 var hostName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 type tunnelSettings struct {
-	profile   string
-	project   string
-	minutes   int
-	lifetime  time.Duration
-	write     bool
-	httpBound bool
-	aliases   []string
+	profile      string
+	project      string
+	minutes      int
+	lifetime     time.Duration
+	write        bool
+	httpBound    bool
+	stdioProfile bool
+	aliases      []string
 }
 
 type tunnelDeps struct {
@@ -56,6 +58,7 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	write := fs.Bool("write", false, "permit writes inside the selected project")
 	boxes := fs.String("boxes", "", "optional comma-separated existing SSH aliases")
 	httpBound := fs.Bool("http-bound", false, "the selected profile has an HTTP-bound MCP main; this installer will reject it before connecting")
+	stdioProfile := fs.Bool("stdio-profile", false, "required: certify that the selected existing profile has no HTTP-bound MCP main")
 	fs.StringVar(&root, "destination", root, "Handcium installation directory")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -68,6 +71,9 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	}
 	if *httpBound {
 		return errHTTPBoundProfile
+	}
+	if !*stdioProfile {
+		return errProfileDeclarationRequired
 	}
 	aliases, err := boxAliases(*boxes)
 	if err != nil {
@@ -86,13 +92,17 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	}
 	return startTunnel(parent, root, tunnelSettings{
 		profile: *profile, project: projectRoot, minutes: *minutes,
-		lifetime: time.Duration(*minutes) * time.Minute, write: *write, httpBound: *httpBound, aliases: aliases,
+		lifetime: time.Duration(*minutes) * time.Minute, write: *write, httpBound: *httpBound,
+		stdioProfile: *stdioProfile, aliases: aliases,
 	}, defaultTunnelDeps())
 }
 
 func startTunnel(parent context.Context, root string, settings tunnelSettings, deps tunnelDeps) error {
 	if settings.httpBound {
 		return errHTTPBoundProfile
+	}
+	if !settings.stdioProfile {
+		return errProfileDeclarationRequired
 	}
 	if !profileName.MatchString(settings.profile) || settings.project == "" ||
 		settings.minutes < 1 || settings.minutes > 60 || settings.lifetime <= 0 {

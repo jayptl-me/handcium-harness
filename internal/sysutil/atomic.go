@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 )
 
+// ReplaceFile atomically publishes an already-created temporary file.
+func ReplaceFile(tmp, path string) error { return replaceFile(tmp, path) }
+
 // WriteFileAtomic writes data to path by creating a temporary file in the same
 // directory, closing it, setting perm, and renaming it into place. If any step
 // fails, the temporary file is removed.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -117,8 +118,29 @@ func TestTimedTunnelExpiresAndScopesMock(t *testing.T) {
 	var output bytes.Buffer
 	start := time.Now()
 	settings := tunnelSettings{profile: "existing-chatgpt", project: project, minutes: 1,
-		lifetime: 100 * time.Millisecond, write: true, aliases: []string{"synthetic-host"}}
-	err := startTunnel(context.Background(), root, settings, tunnelDeps{
+		lifetime: time.Minute, stdioProfile: true, write: true, aliases: []string{"synthetic-host"}}
+	parent, expire := context.WithCancelCause(context.Background())
+	defer expire(context.Canceled)
+	go func() {
+		limit := time.NewTimer(30 * time.Second)
+		defer limit.Stop()
+		for {
+			if _, err := os.Stat(childPIDPath); err == nil {
+				// The connector and its child are ready; only now simulate the
+				// session-boundary cancellation. Clock boundaries have separate
+				// deterministic tests and an independent hands deadline test.
+				expire(context.DeadlineExceeded)
+				return
+			}
+			select {
+			case <-limit.C:
+				expire(errors.New("synthetic connector did not become ready"))
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	err := startTunnel(parent, root, settings, tunnelDeps{
 		command: mockCommand(func(name string, args ...string) string { return name }),
 		makeTempDir: func(_, pattern string) (string, error) {
 			return os.MkdirTemp(base, pattern)
@@ -135,8 +157,8 @@ func TestTimedTunnelExpiresAndScopesMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expired mock session: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed < 100*time.Millisecond || elapsed > 5*time.Second {
-		t.Fatalf("session duration = %v, want bounded expiry and kill fallback", elapsed)
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
+		t.Fatalf("mock session took too long: %v", elapsed)
 	}
 	data, err := os.ReadFile(recordPath)
 	if err != nil {
@@ -212,7 +234,7 @@ func TestTimedTunnelCancellationAndValidation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	settings := tunnelSettings{profile: "existing-chatgpt", project: project, minutes: 1, lifetime: time.Minute}
+	settings := tunnelSettings{profile: "existing-chatgpt", project: project, minutes: 1, lifetime: time.Minute, stdioProfile: true}
 	err := startTunnel(ctx, root, settings, tunnelDeps{
 		command:     mockCommand(func(name string, args ...string) string { return name }),
 		makeTempDir: func(_, pattern string) (string, error) { return os.MkdirTemp(base, pattern) },
@@ -222,9 +244,9 @@ func TestTimedTunnelCancellationAndValidation(t *testing.T) {
 		t.Fatalf("expected cancellation to stop a session, not an unexpected failure: %v", err)
 	}
 	for _, settings := range []tunnelSettings{
-		{project: project, minutes: 1, lifetime: time.Minute},
-		{profile: "bad profile", project: project, minutes: 1, lifetime: time.Minute},
-		{profile: "chatgpt", project: project, minutes: 61, lifetime: time.Minute},
+		{project: project, minutes: 1, lifetime: time.Minute, stdioProfile: true},
+		{profile: "bad profile", project: project, minutes: 1, lifetime: time.Minute, stdioProfile: true},
+		{profile: "chatgpt", project: project, minutes: 61, lifetime: time.Minute, stdioProfile: true},
 		{profile: "chatgpt", project: project, minutes: 1, lifetime: -time.Second},
 	} {
 		if err := startTunnel(context.Background(), root, settings, defaultTunnelDeps()); err == nil {

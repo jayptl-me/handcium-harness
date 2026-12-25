@@ -14,6 +14,9 @@ func TestTokenRefusesUnsafeTargetsAndIgnoresPlantedTempSymlink(t *testing.T) {
 		t.Skip("Unix symlink and permission fixture")
 	}
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	outside := filepath.Join(dir, "outside")
 	original := []byte("opaque outside sentinel; never replace")
 	if err := os.WriteFile(outside, original, 0600); err != nil {
