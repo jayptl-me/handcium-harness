@@ -111,6 +111,7 @@ func TestTimedTunnelExpiresAndScopesMock(t *testing.T) {
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
+	writeSyntheticProfileAt(t, base, "existing-chatgpt", syntheticStandardStdioProfile)
 	recordPath := filepath.Join(base, "record.json")
 	readyPath := filepath.Join(base, "ready")
 	childPIDPath := filepath.Join(base, "child.pid")
@@ -118,7 +119,7 @@ func TestTimedTunnelExpiresAndScopesMock(t *testing.T) {
 	var output bytes.Buffer
 	start := time.Now()
 	settings := tunnelSettings{profile: "existing-chatgpt", project: project, minutes: 1,
-		lifetime: time.Minute, stdioProfile: true, write: true, aliases: []string{"synthetic-host"}}
+		lifetime: time.Minute, write: true, aliases: []string{"synthetic-host"}}
 	parent, expire := context.WithCancelCause(context.Background())
 	defer expire(context.Canceled)
 	go func() {
@@ -151,6 +152,7 @@ func TestTimedTunnelExpiresAndScopesMock(t *testing.T) {
 			"HANDCIUM_TEST_CHILD_PID=" + childPIDPath,
 			"DIA_ROOTS=/must/not/escape", "DIA_HANDS_MODE=host",
 			"HANDCIUM_GRANTS=untrusted", "PATH=" + os.Getenv("PATH"),
+			"MCP_COMMAND=synthetic-original",
 		},
 		stdout: &output, stderr: &output, waitDelay: 30 * time.Millisecond,
 	})
@@ -182,6 +184,9 @@ func TestTimedTunnelExpiresAndScopesMock(t *testing.T) {
 	if record.Env["HANDCIUM_SESSION_DEADLINE"] != record.Deadline.Format(time.RFC3339Nano) ||
 		record.Env["DIA_SESSION_DEADLINE"] != record.Env["HANDCIUM_SESSION_DEADLINE"] {
 		t.Fatalf("consumer did not receive independent deadline")
+	}
+	if record.Env["MCP_COMMAND"] != binding || record.Env["MCP_SERVER_URL"] != "" {
+		t.Fatal("connector environment did not match its scoped stdio-only main binding")
 	}
 	if record.Env["HANDCIUM_ROOTS"] != project || record.Env["DIA_ROOTS"] != project ||
 		record.Env["HANDCIUM_HANDS_MODE"] != "safe" || record.Env["DIA_HANDS_MODE"] != "safe" {
@@ -232,21 +237,22 @@ func TestTimedTunnelCancellationAndValidation(t *testing.T) {
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
+	writeSyntheticProfileAt(t, base, "existing-chatgpt", syntheticStandardStdioProfile)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	settings := tunnelSettings{profile: "existing-chatgpt", project: project, minutes: 1, lifetime: time.Minute, stdioProfile: true}
+	settings := tunnelSettings{profile: "existing-chatgpt", project: project, minutes: 1, lifetime: time.Minute}
 	err := startTunnel(ctx, root, settings, tunnelDeps{
 		command:     mockCommand(func(name string, args ...string) string { return name }),
 		makeTempDir: func(_, pattern string) (string, error) { return os.MkdirTemp(base, pattern) },
-		now:         time.Now,
+		now:         time.Now, environ: []string{"HOME=" + base},
 	})
 	if err != nil {
 		t.Fatalf("expected cancellation to stop a session, not an unexpected failure: %v", err)
 	}
 	for _, settings := range []tunnelSettings{
-		{project: project, minutes: 1, lifetime: time.Minute, stdioProfile: true},
-		{profile: "bad profile", project: project, minutes: 1, lifetime: time.Minute, stdioProfile: true},
-		{profile: "chatgpt", project: project, minutes: 61, lifetime: time.Minute, stdioProfile: true},
+		{project: project, minutes: 1, lifetime: time.Minute},
+		{profile: "bad profile", project: project, minutes: 1, lifetime: time.Minute},
+		{profile: "chatgpt", project: project, minutes: 61, lifetime: time.Minute},
 		{profile: "chatgpt", project: project, minutes: 1, lifetime: -time.Second},
 	} {
 		if err := startTunnel(context.Background(), root, settings, defaultTunnelDeps()); err == nil {
