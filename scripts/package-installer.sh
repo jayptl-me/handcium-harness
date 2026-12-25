@@ -64,10 +64,14 @@ DIST=$ROOT/dist
 PAYLOAD=$ROOT/cmd/handcium-install/payload/package.zip
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/handcium-installer.XXXXXXXX")
 cleanup() {
+  local status=$?
+  # The Go module cache deliberately marks its files read-only.
+  chmod -R u+rwX -- "$SCRATCH" 2>/dev/null || true
   rm -rf -- "$SCRATCH"
+  return "$status"
 }
 trap cleanup EXIT HUP INT TERM
-mkdir -p "$SCRATCH"/{build,cache,downloads,source} "$DIST" "$(dirname "$PAYLOAD")"
+mkdir -p "$SCRATCH"/{build,cache,downloads,source,tmp} "$DIST" "$(dirname "$PAYLOAD")"
 
 # curl -q avoids local curl configuration. All URLs below are immutable public
 # GitHub commit/tag downloads; no credential helper or release API is involved.
@@ -92,7 +96,7 @@ mv "$SCRATCH/source/handcium-$HANDCIUM_COMMIT" "$SCRATCH/source/handcium"
 # rules, VCS metadata, or host environment flags from influencing an artifact.
 export GOENV=off GOWORK=off GOFLAGS= CGO_ENABLED=0 GOTOOLCHAIN=local
 export GOPATH="$SCRATCH/cache/gopath" GOMODCACHE="$SCRATCH/cache/gopath/pkg/mod"
-export GOCACHE="$SCRATCH/cache/go-build" GOTERM=off
+export GOCACHE="$SCRATCH/cache/go-build" GOTMPDIR="$SCRATCH/tmp" GOTERM=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
 export GOPRIVATE= GONOPROXY= GONOSUMDB= GOTELEMETRY=off
 
