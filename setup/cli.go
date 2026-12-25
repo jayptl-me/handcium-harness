@@ -8,6 +8,35 @@ import (
 	"strings"
 )
 
+func funnelChoice(answer string) (enable bool, valid bool) {
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return true, true
+	case "", "n", "no":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func chooseFunnelMode(in *bufio.Reader) (string, error) {
+	for {
+		fmt.Print("Enable free Tailscale Funnel HTTPS? [y/N]: ")
+		answer, readErr := in.ReadString('\n')
+		enable, valid := funnelChoice(answer)
+		if valid {
+			if enable {
+				return "tailscale", nil
+			}
+			return "local", nil
+		}
+		if readErr != nil {
+			return "local", fmt.Errorf("choose y or n (the default is local only)")
+		}
+		fmt.Println("Please answer y or n. Remote access stays off on Enter.")
+	}
+}
+
 // RunCLI runs a minimal interactive setup flow for SSH/headless environments.
 func RunCLI(ctx context.Context, r Runner, preferredPort int) error {
 	in := bufio.NewReader(os.Stdin)
@@ -35,10 +64,14 @@ func RunCLI(ctx context.Context, r Runner, preferredPort int) error {
 	mode := "local"
 	pubURL := ""
 	if p.Tailscale.Running {
-		fmt.Print("Enable free Tailscale Funnel HTTPS? [Y/n]: ")
-		ans, _ := in.ReadString('\n')
-		if strings.ToLower(strings.TrimSpace(ans)) != "n" {
-			mode = "tailscale"
+		mode, err = chooseFunnelMode(in)
+		if err != nil {
+			return err
+		}
+	}
+	if mode == "local" {
+		if err := requireLocalOnly(p.Tailscale, p.Port); err != nil {
+			return err
 		}
 	}
 
@@ -85,12 +118,17 @@ func RunCLI(ctx context.Context, r Runner, preferredPort int) error {
 	fmt.Println("• Background service installed:", svcPath)
 
 	fmt.Println("\nVerification:")
+	failed := false
 	for _, s := range Verify(ctx, p.Port, pubURL, tokPath) {
 		mark := "PASS"
 		if !s.OK {
 			mark = "FAIL"
+			failed = true
 		}
 		fmt.Printf("  [%s] %s: %s\n", mark, s.Name, s.Detail)
+	}
+	if failed {
+		return fmt.Errorf("setup verification failed; resolve the failed checks before using Handcium")
 	}
 	if pubURL != "" {
 		fmt.Printf("\nPaste into Claude.ai or Mistral Le Chat:\n  %s/mcp\n", strings.TrimRight(pubURL, "/"))

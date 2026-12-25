@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jayptl-me/handcium-harness/hands"
 	"github.com/jayptl-me/handcium-harness/internal/lease"
+	"github.com/jayptl-me/handcium-harness/internal/sessiondeadline"
 )
 
 var subcommands = map[string]bool{
@@ -59,7 +61,13 @@ func run(argv []string) int {
 		}
 		return 0
 	case "hands":
-		return runHands(ctx, args)
+		sessionCtx, cancel, err := boundedHandsContext(ctx, os.Getenv("HANDCIUM_SESSION_DEADLINE"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "handcium-harness hands: %v\n", err)
+			return 2
+		}
+		defer cancel()
+		return runHands(sessionCtx, args)
 	case "models":
 		return runModels(args)
 	case "setup":
@@ -70,6 +78,19 @@ func run(argv []string) int {
 		fmt.Fprintf(os.Stderr, usageFmt, prog)
 		return 2
 	}
+}
+
+func boundedHandsContext(parent context.Context, raw string) (context.Context, context.CancelFunc, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return parent, func() {}, nil
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid session deadline")
+	}
+	ctx, cancel := sessiondeadline.Context(parent, deadline)
+	return ctx, cancel, nil
 }
 
 var (

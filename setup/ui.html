@@ -142,16 +142,16 @@
   </section>
 
   <section class="step" id="s2">
-    <h1>Choose your free HTTPS tunnel</h1>
-    <p class="sub">Web chats run in the cloud, so they need a secure HTTPS door to your computer.</p>
+    <h1>Local setup, by default</h1>
+    <p class="sub">Keep Handcium on loopback, or explicitly choose a persistent HTTPS tunnel for this legacy setup.</p>
     <div class="grid">
-      <button class="choice sel" id="m-tailscale" onclick="pickMode('tailscale')">
-        <div><strong>Tailscale Funnel</strong><span>$0 forever · permanent URL · no domain needed</span></div>
-        <span class="pill ok">Recommended</span>
+      <button class="choice" id="m-tailscale" onclick="pickMode('tailscale')">
+        <div><strong>Tailscale Funnel</strong><span>Persistent public HTTPS · requires your explicit opt-in</span></div>
+        <span class="pill">Opt in</span>
       </button>
-      <button class="choice" id="m-local" onclick="pickMode('local')">
-        <div><strong>Local only (no tunnel)</strong><span>For agents running right on this laptop</span></div>
-        <span class="pill">Offline</span>
+      <button class="choice sel" id="m-local" onclick="pickMode('local')">
+        <div><strong>Local only (recommended)</strong><span>No new public tunnel; existing public routes must be removed explicitly</span></div>
+        <span class="pill">Default</span>
       </button>
     </div>
     <div class="notice" id="tsWarn"></div>
@@ -191,7 +191,7 @@
   </section>
 </main>
 <script>
-let step = 0, mode = 'tailscale', probeData = null, cachedTok = '';
+let step = 0, mode = 'local', probeData = null, cachedTok = '';
 function go(n) {
   step = n;
   document.querySelectorAll('.step').forEach((el, i) => el.classList.toggle('active', i === n));

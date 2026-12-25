@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,16 +57,17 @@ func DefaultRunner() Runner { return execRunner{} }
 
 // TailscaleState captures live Tailscale status without leaking secrets.
 type TailscaleState struct {
-	Installed      bool   `json:"installed"`
-	Running        bool   `json:"running"`
-	NeedsLogin     bool   `json:"needsLogin"`
-	BackendState   string `json:"backendState"`
-	DNSName        string `json:"dnsName"`
-	FunnelActive   bool   `json:"funnelActive"`
-	FunnelURL      string `json:"funnelURL"`
-	VersionWarning bool   `json:"versionWarning"`
-	Message        string `json:"message"`
-	ActionURL      string `json:"actionURL,omitempty"`
+	Installed         bool   `json:"installed"`
+	Running           bool   `json:"running"`
+	NeedsLogin        bool   `json:"needsLogin"`
+	BackendState      string `json:"backendState"`
+	DNSName           string `json:"dnsName"`
+	FunnelActive      bool   `json:"funnelActive"`
+	FunnelStatusKnown bool   `json:"funnelStatusKnown"`
+	FunnelURL         string `json:"funnelURL"`
+	VersionWarning    bool   `json:"versionWarning"`
+	Message           string `json:"message"`
+	ActionURL         string `json:"actionURL,omitempty"`
 }
 
 // ProbeResult summarizes the Step 2 live system checklist.
@@ -152,28 +154,9 @@ func ValidateCWD(raw string) (string, error) {
 
 // EnsureTokenFile creates a 32-byte CSPRNG hex token at path (0600) unless a
 // valid token already exists and rotate is false.
+// EnsureTokenFile creates or preserves only private, owner-only token files.
 func EnsureTokenFile(path string, rotate bool) (created bool, err error) {
-	if !rotate {
-		if b, rerr := os.ReadFile(path); rerr == nil && len(strings.TrimSpace(string(b))) >= 32 {
-			return false, nil
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return false, err
-	}
-	buf := make([]byte, minTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return false, err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(hex.EncodeToString(buf)+"\n"), 0o600); err != nil {
-		return false, err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return false, err
-	}
-	return true, nil
+	return ensurePrivateTokenFile(path, rotate)
 }
 
 // PickPort checks preferred (default 9888): reuses it if our own /healthz is
@@ -261,8 +244,8 @@ func ProbeTailscale(ctx context.Context, r Runner, port int) TailscaleState {
 		fctx, fcancel := context.WithTimeout(ctx, 4*time.Second)
 		defer fcancel()
 		fout, _, ferr := r.Run(fctx, "tailscale", "funnel", "status")
-		if ferr == nil && strings.Contains(fout, fmt.Sprintf(":%d", port)) && strings.Contains(strings.ToLower(fout), "funnel on") {
-			st.FunnelActive = true
+		if ferr == nil {
+			st.FunnelActive, st.FunnelStatusKnown = handciumFunnelRoute(fout, port)
 		}
 	}
 	return st
@@ -299,6 +282,34 @@ func EnableTailscaleFunnel(ctx context.Context, r Runner, port int) (publicURL s
 		return st.FunnelURL, "", nil
 	}
 	return "", "", fmt.Errorf("Funnel started, but no https://*.ts.net URL was reported yet. Run `tailscale funnel status`")
+}
+
+func handciumFunnelRoute(status string, port int) (active, known bool) {
+	lower := strings.ToLower(status)
+	enabled := strings.Contains(lower, "funnel on")
+	if !enabled && !strings.Contains(lower, "funnel off") {
+		return false, false
+	}
+	for _, field := range strings.Fields(status) {
+		parsed, err := url.Parse(strings.Trim(field, "|,;"))
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			continue
+		}
+		if (parsed.Hostname() == "127.0.0.1" || parsed.Hostname() == "localhost") && parsed.Port() == strconv.Itoa(port) {
+			return enabled, true
+		}
+	}
+	return false, true
+}
+
+func requireLocalOnly(state TailscaleState, port int) error {
+	if state.Running && !state.FunnelStatusKnown {
+		return errors.New("cannot verify that Handcium is local-only because its Funnel route status is unreadable; inspect the Handcium route with `tailscale funnel status` and retry (no route was changed)")
+	}
+	if !state.FunnelActive {
+		return nil
+	}
+	return fmt.Errorf("local-only setup cannot continue while the Handcium Funnel route to 127.0.0.1:%d is active; disable that specific route in Tailscale and retry (no route was changed)", port)
 }
 
 // Probe runs the full Step 2 live system check.

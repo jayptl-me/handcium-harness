@@ -58,7 +58,7 @@ $('install').addEventListener('click', async () => {
     $('ready').hidden = false;
     $('done').focus();
   } catch (error) {
-    $('status').textContent = error.message;
+    $('status').textContent = 'Setup reply: ' + error.message + ' This may be only a lost browser connection. Wait a moment and reopen this page before retrying.';
     $('install').disabled = false;
   }
 });

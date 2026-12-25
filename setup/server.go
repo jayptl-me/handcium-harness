@@ -26,6 +26,8 @@ var logoPNG []byte
 
 const cookieName = "handcium_setup_nonce"
 
+var verifySetup = Verify
+
 // NewWizardHandler builds the animated setup wizard HTTP handler. When
 // requireNonce is true (loopback browser mode), requests must carry a matching
 // ?nonce= query param or HttpOnly cookie; embedded native webview apps can pass
@@ -152,6 +154,19 @@ func NewWizardHandler(ctx context.Context, r Runner, preferredPort int, nonce st
 		if body.Port <= 0 {
 			body.Port = DefaultPort
 		}
+		switch body.TunnelMode {
+		case "", "local":
+			body.TunnelMode = "local"
+			if err := requireLocalOnly(ProbeTailscale(req.Context(), r, body.Port), body.Port); err != nil {
+				writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+		case "tailscale":
+			// Funnel is enabled only after this explicit, user-selected value.
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "choose local or an explicit Tailscale Funnel opt-in"})
+			return
+		}
 		tokPath := DefaultTokenPath()
 		created, err := EnsureTokenFile(tokPath, body.Rotate)
 		if err != nil {
@@ -192,15 +207,25 @@ func NewWizardHandler(ctx context.Context, r Runner, preferredPort int, nonce st
 			return
 		}
 		time.Sleep(1200 * time.Millisecond)
-		checks := Verify(req.Context(), body.Port, pubURL, tokPath)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":           true,
+		checks := verifySetup(req.Context(), body.Port, pubURL, tokPath)
+		verified := true
+		for _, check := range checks {
+			verified = verified && check.OK
+		}
+		result := map[string]any{
+			"ok":           verified,
 			"tokenCreated": created,
 			"publicURL":    pubURL,
 			"mcpURL":       strings.TrimRight(pubURL, "/") + "/mcp",
 			"servicePath":  svcPath,
 			"checks":       checks,
-		})
+		}
+		if !verified {
+			result["error"] = "setup verification failed; resolve the failed checks"
+			writeJSON(w, http.StatusBadGateway, result)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	}))
 
 	mux.HandleFunc("POST /api/reveal-token", authJSON(func(w http.ResponseWriter, _ *http.Request) {

@@ -5,19 +5,48 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/jayptl-me/handcium-harness/internal/sessiondeadline"
 )
 
 var profileName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+var errHTTPBoundProfile = errors.New("an existing HTTP-bound MCP main is unsupported: no profile or credential was read, no configuration was changed, and no remote session was opened; choose an existing stdio-compatible profile with no HTTP-bound MCP main")
 var hostName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+
+type tunnelSettings struct {
+	profile   string
+	project   string
+	minutes   int
+	lifetime  time.Duration
+	write     bool
+	httpBound bool
+	aliases   []string
+}
+
+type tunnelDeps struct {
+	command     func(context.Context, string, ...string) *exec.Cmd
+	makeTempDir func(string, string) (string, error)
+	now         func() time.Time
+	environ     []string
+	stdout      io.Writer
+	stderr      io.Writer
+	waitDelay   time.Duration
+}
+
+func defaultTunnelDeps() tunnelDeps {
+	return tunnelDeps{
+		command: exec.CommandContext, makeTempDir: os.MkdirTemp, now: time.Now,
+		environ: os.Environ(), stdout: os.Stdout, stderr: os.Stderr, waitDelay: 3 * time.Second,
+	}
+}
 
 func runTunnel(parent context.Context, root string, args []string) error {
 	fs := flag.NewFlagSet("Handcium timed tunnel", flag.ContinueOnError)
@@ -26,6 +55,7 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	minutes := fs.Int("minutes", 15, "session length (1–60 minutes)")
 	write := fs.Bool("write", false, "permit writes inside the selected project")
 	boxes := fs.String("boxes", "", "optional comma-separated existing SSH aliases")
+	httpBound := fs.Bool("http-bound", false, "the selected profile has an HTTP-bound MCP main; this installer will reject it before connecting")
 	fs.StringVar(&root, "destination", root, "Handcium installation directory")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -35,6 +65,9 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	}
 	if fs.NArg() != 0 || !profileName.MatchString(*profile) || *project == "" || *minutes < 1 || *minutes > 60 {
 		return fmt.Errorf("set --profile, --project and a duration between 1 and 60 minutes")
+	}
+	if *httpBound {
+		return errHTTPBoundProfile
 	}
 	aliases, err := boxAliases(*boxes)
 	if err != nil {
@@ -51,82 +84,118 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	state, err := os.MkdirTemp("", "handcium-timed-session-")
+	return startTunnel(parent, root, tunnelSettings{
+		profile: *profile, project: projectRoot, minutes: *minutes,
+		lifetime: time.Duration(*minutes) * time.Minute, write: *write, httpBound: *httpBound, aliases: aliases,
+	}, defaultTunnelDeps())
+}
+
+func startTunnel(parent context.Context, root string, settings tunnelSettings, deps tunnelDeps) error {
+	if settings.httpBound {
+		return errHTTPBoundProfile
+	}
+	if !profileName.MatchString(settings.profile) || settings.project == "" ||
+		settings.minutes < 1 || settings.minutes > 60 || settings.lifetime <= 0 {
+		return errors.New("a profile, project and positive bounded session duration are required")
+	}
+	if deps.command == nil || deps.makeTempDir == nil || deps.now == nil {
+		return errors.New("connector test dependencies are incomplete")
+	}
+	if deps.stdout == nil {
+		deps.stdout = io.Discard
+	}
+	if deps.stderr == nil {
+		deps.stderr = io.Discard
+	}
+	if deps.waitDelay <= 0 {
+		deps.waitDelay = 3 * time.Second
+	}
+	state, err := deps.makeTempDir("", "handcium-timed-session-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(state)
 	session := filepath.Base(state)
-	command, err := tunnelBinding(binary(root, "handcium-harness"), projectRoot, session)
+	command, err := tunnelBinding(binary(root, "handcium-harness"), settings.project, session)
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(time.Duration(*minutes) * time.Minute)
-	ctx, cancel := sessionContext(parent, deadline)
+	deadline := deps.now().Add(settings.lifetime)
+	ctx, cancel := sessiondeadline.Context(parent, deadline)
 	defer cancel()
-	env := append(os.Environ(),
-		"HANDCIUM_ROOTS="+projectRoot, "HANDCIUM_HANDS_MODE=safe",
-		"HANDCIUM_STATE_PATH="+filepath.Join(state, "state.json"),
-		"HANDCIUM_ALLOW_PATH="+filepath.Join(state, "allow.json"),
-		"HANDCIUM_RELATED_PATH="+filepath.Join(state, "related.json"),
-		"HANDCIUM_REQUESTS_DIR="+filepath.Join(state, "requests"),
-		"HANDCIUM_BOXES="+strings.Join(aliases, ","),
-		"HANDCIUM_SESSION_DEADLINE="+deadline.UTC().Format(time.RFC3339Nano),
-	)
-	if *write || len(aliases) > 0 {
-		grantArgs := []string{"hands", "allow", "--session", session, "--cwd", projectRoot, "--minutes", strconv.Itoa(*minutes)}
-		if *write {
+	env := scopedSessionEnvironment(deps.environ, []string{
+		"HANDCIUM_ROOTS=" + settings.project,
+		"HANDCIUM_HANDS_MODE=safe",
+		"HANDCIUM_STATE_PATH=" + filepath.Join(state, "state.json"),
+		"HANDCIUM_ALLOW_PATH=" + filepath.Join(state, "allow.json"),
+		"HANDCIUM_RELATED_PATH=" + filepath.Join(state, "related.json"),
+		"HANDCIUM_REQUESTS_DIR=" + filepath.Join(state, "requests"),
+		"HANDCIUM_STEPS_DIR=" + filepath.Join(state, "steps"),
+		"HANDCIUM_BOXES=" + strings.Join(settings.aliases, ","),
+		"HANDCIUM_SESSION_DEADLINE=" + deadline.UTC().Format(time.RFC3339Nano),
+	})
+	if settings.write || len(settings.aliases) > 0 {
+		grantArgs := []string{"hands", "allow", "--session", session, "--cwd", settings.project, "--minutes", strconv.Itoa(settings.minutes)}
+		if settings.write {
 			grantArgs = append(grantArgs, "--write")
 		}
-		if len(aliases) > 0 {
+		if len(settings.aliases) > 0 {
 			grantArgs = append(grantArgs, "--run")
 		}
-		grant := exec.CommandContext(ctx, binary(root, "handcium-harness"), grantArgs...)
-		grant.Env = env
+		grant := deps.command(ctx, binary(root, "handcium-harness"), grantArgs...)
+		grant.Env = append(grant.Env, env...)
+		grant.Dir = state
+		grant.Stdout, grant.Stderr = deps.stdout, deps.stderr
 		if err := grant.Run(); err != nil {
 			return fmt.Errorf("cannot grant the requested session access: %w", err)
 		}
 	}
-	cmd := exec.CommandContext(ctx, binary(root, "tunnel-client"), "run", "--profile", *profile,
+	cmd := deps.command(ctx, binary(root, "tunnel-client"), "run", "--profile", settings.profile,
 		"--health.listen-addr", "127.0.0.1:0", "--mcp.command", command)
 	cmd.Dir = state
-	cmd.Env = env
-	cmd.Cancel = func() error {
-		if runtime.GOOS == "windows" {
-			return cmd.Process.Kill()
-		}
-		return cmd.Process.Signal(syscall.Signal(15))
+	cmd.Env = append(cmd.Env, env...)
+	configureTunnelProcess(cmd)
+	cmd.WaitDelay = deps.waitDelay
+	cmd.Stdout, cmd.Stderr = deps.stdout, deps.stderr
+	fmt.Fprintf(deps.stdout, "Starting the connector for %s until %s. Press Ctrl+C to stop.\n", settings.project, deadline.Format(time.RFC1123))
+	runErr := cmd.Run()
+	// Ending a session always tears down its whole process group, including
+	// when the connector exited first or a deadline required the kill fallback.
+	killTunnelProcessTree(cmd)
+	if runErr != nil && ctx.Err() == nil {
+		return fmt.Errorf("tunnel stopped unexpectedly: %w", runErr)
 	}
-	cmd.WaitDelay = 3 * time.Second
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	fmt.Printf("Starting the connector for %s until %s. Press Ctrl+C to stop.\n", projectRoot, deadline.Format(time.RFC1123))
-	if err := cmd.Run(); err != nil && ctx.Err() == nil {
-		return fmt.Errorf("tunnel stopped unexpectedly: %w", err)
-	}
-	fmt.Println("Tunnel is off.")
+	fmt.Fprintln(deps.stdout, "Tunnel is off.")
 	return nil
 }
 
-func sessionContext(parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
-	// Use a wall-clock deadline. The periodic comparison also closes the
-	// session after a machine sleeps through the expiration time.
-	ctx, cancel := context.WithDeadline(parent, deadline.Round(0))
-	go func() {
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-tick.C:
-				if !now.Before(deadline.Round(0)) {
-					cancel()
-					return
-				}
-			}
+func scopedSessionEnvironment(base, overrides []string) []string {
+	reserved := make(map[string]bool)
+	for _, suffix := range []string{
+		"ROOTS", "HANDS_MODE", "STATE_PATH", "ALLOW_PATH", "RELATED_PATH",
+		"REQUESTS_DIR", "STEPS_DIR", "BOXES", "SESSION_DEADLINE", "SESSION_ID", "CWD",
+	} {
+		reserved["HANDCIUM_"+suffix] = true
+		reserved["DIA_"+suffix] = true
+	}
+	env := make([]string, 0, len(base)+len(overrides)*2)
+	for _, entry := range base {
+		key, _, _ := strings.Cut(entry, "=")
+		if reserved[key] {
+			continue
 		}
-	}()
-	return ctx, cancel
+		env = append(env, entry)
+	}
+	for _, entry := range overrides {
+		key, value, _ := strings.Cut(entry, "=")
+		env = append(env, entry)
+		// A present legacy variable can shadow its Handcium equivalent,
+		// including when empty. Pin legacy consumers to the same narrowed scope.
+		if suffix, ok := strings.CutPrefix(key, "HANDCIUM_"); ok && reserved["DIA_"+suffix] {
+			env = append(env, "DIA_"+suffix+"="+value)
+		}
+	}
+	return env
 }
 
 func checkedProject(dir string) (string, error) {
@@ -145,7 +214,7 @@ func checkedProject(dir string) (string, error) {
 	home, _ := os.UserHomeDir()
 	home, _ = filepath.EvalSymlinks(home)
 	rel, err := filepath.Rel(dir, home)
-	if filepath.Dir(dir) == dir || (err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+	if filepath.Dir(dir) == dir || (home != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
 		return "", fmt.Errorf("choose a project folder narrower than your home directory")
 	}
 	return dir, nil
@@ -155,13 +224,17 @@ func boxAliases(value string) ([]string, error) {
 	if strings.TrimSpace(value) == "" {
 		return nil, nil
 	}
+	seen := make(map[string]bool)
 	var names []string
 	for _, raw := range strings.Split(value, ",") {
 		name := strings.TrimSpace(raw)
 		if !hostName.MatchString(name) {
 			return nil, fmt.Errorf("invalid SSH alias %q", name)
 		}
-		names = append(names, name)
+		if !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
 	}
 	return names, nil
 }

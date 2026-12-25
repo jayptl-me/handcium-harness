@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 )
 
 const usage = `Handcium Setup
@@ -19,7 +20,7 @@ const usage = `Handcium Setup
 `
 
 func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "Handcium:", err)
@@ -55,14 +56,14 @@ func run(ctx context.Context, args []string) error {
 	}
 	if *headless {
 		result, err := install(ctx, root)
+		if result.Location != "" {
+			fmt.Printf("Handcium files: %s\n%s", result.Location, result.Setup)
+			fmt.Printf("\nBrowser extension folder: %s\n", result.Extension)
+		}
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Installed to %s\nTunnel is off.\n\n%s", result.Location, result.Setup)
-		fmt.Printf("\nBrowser extension folder: %s\n", result.Extension)
-		if result.Review {
-			fmt.Println("Existing app settings need review. See the setup details above.")
-		}
+		fmt.Printf("Installed to %s\nTunnel is off.\n", result.Location)
 		return nil
 	}
 	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" && !*noOpen {

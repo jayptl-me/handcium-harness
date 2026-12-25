@@ -15,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 )
 
 //go:embed payload/*
@@ -42,46 +44,131 @@ func binary(root, name string) string {
 
 func defaultInstallRoot() (string, error) {
 	config, err := os.UserConfigDir()
-	return filepath.Join(config, "Handcium", "bundle"), err
+	if err != nil {
+		return "", fmt.Errorf("find the per-user configuration folder: %w", err)
+	}
+	if config == "" {
+		return "", errors.New("find the per-user configuration folder: empty path")
+	}
+	return filepath.Join(config, "Handcium", "bundle"), nil
 }
+
+type registerAppsFunc func(context.Context, string) (string, error)
 
 func install(ctx context.Context, root string) (installResult, error) {
 	data, err := embedded.ReadFile("payload/package.zip")
 	if err != nil {
 		return installResult{}, errors.New("this development binary has no package; use a Handcium installer download")
 	}
+	// Even the headless command must not leave a nested setup wizard running
+	// forever. The bundled handcium setup command is a one-shot registration
+	// step, not the legacy long-lived handcium-harness setup server.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return installBundle(ctx, root, data, registerApps)
+}
+
+func installBundle(ctx context.Context, root string, data []byte, register registerAppsFunc) (result installResult, resultErr error) {
+	// A different --destination must not allow this installer to run two app
+	// registration processes concurrently against the same user's settings.
+	// This lock cannot substitute for synchronization inside the bundled app.
+	registrationUnlock, err := acquireRegistrationLock()
+	if err != nil {
+		return installResult{}, err
+	}
+	defer registrationUnlock()
+	if err := os.MkdirAll(filepath.Dir(root), 0700); err != nil {
+		return installResult{}, err
+	}
+	unlock, err := acquireInstallLock(root + ".install-lock")
+	if err != nil {
+		return installResult{}, fmt.Errorf("cannot lock install and registration: %w", err)
+	}
+	defer unlock()
 	if err := installPayload(root, data); err != nil {
 		return installResult{}, err
 	}
+	output, setupErr := register(ctx, root)
+	if setupErr != nil && strings.TrimSpace(output) == "" {
+		output = "App registration needs review: " + setupErr.Error()
+	}
+	result = installResult{
+		Location: root, Extension: filepath.Join(root, "extension"),
+		Setup: output, Review: setupErr != nil,
+	}
+	if setupErr != nil {
+		return result, fmt.Errorf("app registration needs review; the installed files remain in place: %w", setupErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return result, fmt.Errorf("app registration was interrupted: %w", err)
+	}
+	result.Setup = strings.TrimSpace(result.Setup) + "\n\nStarted the bundled app's one-shot registration. Existing app configurations are not replaced by Handcium-installer; existing MCP entries should be reviewed."
+	return result, nil
+}
+
+type boundedOutput struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (w *boundedOutput) Write(p []byte) (int, error) {
+	const limit = 128 << 10
+	if room := limit - w.buf.Len(); room > 0 {
+		if len(p) <= room {
+			_, _ = w.buf.Write(p)
+		} else {
+			_, _ = w.buf.Write(p[:room])
+			w.truncated = true
+		}
+	} else if len(p) > 0 {
+		w.truncated = true
+	}
+	return len(p), nil
+}
+
+func (w *boundedOutput) String() string {
+	if w.truncated {
+		return w.buf.String() + "\n[additional setup output omitted]\n"
+	}
+	return w.buf.String()
+}
+
+func acquireRegistrationLock() (func(), error) {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return nil, errors.New("find the app-registration lock folder")
+	}
+	dir := filepath.Join(config, "Handcium")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("prepare app-registration lock: %w", err)
+	}
+	unlock, err := acquireInstallLock(filepath.Join(dir, ".app-registration.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("another Handcium app registration is running: %w", err)
+	}
+	return unlock, nil
+}
+
+func registerApps(ctx context.Context, root string) (string, error) {
 	cmd := exec.CommandContext(ctx, binary(root, "handcium"), "setup")
 	cmd.Dir = root
-	output, err := cmd.CombinedOutput()
-	return installResult{
-		Location: root, Extension: filepath.Join(root, "extension"),
-		Setup: string(output), Review: err != nil,
-	}, nil
+	var output boundedOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
+	err := cmd.Run()
+	// Registration is deliberately delegated to the bundled app's one-shot
+	// setup command. The installer never rewrites Zed, editor, or other live app
+	// configuration files itself; a nonzero registration result is returned as
+	// a review item rather than replaced with a guessed configuration format.
+	return output.String(), err
 }
 
 func installPayload(root string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(root), 0700); err != nil {
-		return err
-	}
-	lock := root + ".install-lock"
-	if err := os.Mkdir(lock, 0700); err != nil {
-		return fmt.Errorf("cannot lock install folder: %w", err)
-	}
-	defer os.Remove(lock)
-
 	hash := sha256.Sum256(data)
 	next := receipt{SHA256: hex.EncodeToString(hash[:])}
 	prior, err := readReceipt(root)
 	if err != nil {
 		return err
 	}
-	if prior != nil && *prior == next {
-		return validateBundle(root)
-	}
-
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return err
@@ -96,6 +183,17 @@ func installPayload(root string, data []byte) error {
 	}
 	if err := validateBundle(stage); err != nil {
 		return err
+	}
+	if prior != nil && *prior == next {
+		matches, err := bundleMatches(root, stage)
+		if err != nil {
+			return err
+		}
+		if matches {
+			return nil
+		}
+		// Check content and permissions, not just the receipt: a truncated
+		// executable or lost execute bit must be repaired on every retry.
 	}
 	raw, err := json.Marshal(next)
 	if err != nil {
@@ -144,15 +242,24 @@ func readReceipt(root string) (*receipt, error) {
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !st.IsDir() {
-		return nil, errors.New("install location is not a directory")
+	if err != nil || !st.IsDir() {
+		if err == nil {
+			return nil, errors.New("install location is not a directory")
+		}
+		return nil, fmt.Errorf("inspect install location: %w", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(root, bundleMarker))
+	if err != nil {
+		return nil, errors.New("the destination is already in use; choose a different install folder")
+	}
 	var prior receipt
-	if err != nil || json.Unmarshal(raw, &prior) != nil || len(prior.SHA256) != 64 {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&prior) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, errors.New("the destination is already in use; choose a different install folder")
+	}
+	digest, err := hex.DecodeString(prior.SHA256)
+	if err != nil || len(digest) != sha256.Size {
 		return nil, errors.New("the destination is already in use; choose a different install folder")
 	}
 	return &prior, nil
@@ -176,12 +283,27 @@ func extractArchive(dir string, archive *zip.Reader) error {
 	}
 	defer root.Close()
 	for _, file := range archive.File {
+		// A ZIP directory usually has a trailing slash, which fs.ValidPath
+		// rejects. trim exactly that separator before Localize.
+		if file.FileInfo().IsDir() || strings.HasSuffix(file.Name, "/") {
+			name, err := filepath.Localize(strings.TrimSuffix(file.Name, "/"))
+			if err != nil {
+				return fmt.Errorf("invalid package directory: %w", err)
+			}
+			if name == "." || name == bundleMarker || root.MkdirAll(name, 0700) != nil {
+				return fmt.Errorf("invalid package directory %q", file.Name)
+			}
+			continue
+		}
 		if !file.Mode().IsRegular() {
 			return fmt.Errorf("unsupported package entry: %s", file.Name)
 		}
 		name, err := filepath.Localize(file.Name)
 		if err != nil {
-			return err
+			return fmt.Errorf("invalid package path: %w", err)
+		}
+		if name == "." || name == bundleMarker {
+			return fmt.Errorf("reserved package path: %s", file.Name)
 		}
 		if err := root.MkdirAll(filepath.Dir(name), 0700); err != nil {
 			return err
