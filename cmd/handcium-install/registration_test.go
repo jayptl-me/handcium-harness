@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSamePackageRepairsCorruptionAndExecuteBits(t *testing.T) {
@@ -53,17 +54,27 @@ func TestSamePackageRepairsCorruptionAndExecuteBits(t *testing.T) {
 func TestRegistrationIsSerializedAcrossDestinations(t *testing.T) {
 	base := t.TempDir()
 	started := make(chan struct{})
-	release := make(chan struct{})
+	release, cancelRelease := context.WithCancel(context.Background())
+	defer cancelRelease()
 	firstDone := make(chan error, 1)
 	go func() {
 		_, err := installBundle(context.Background(), filepath.Join(base, "first"), fixtureBundle(t, "1"), func(context.Context, string) (string, error) {
 			close(started)
-			<-release
+			select {
+			case <-release.Done():
+			case <-time.After(5 * time.Second):
+			}
 			return "", nil
 		})
 		firstDone <- err
 	}()
-	<-started
+	select {
+	case <-started:
+	case err := <-firstDone:
+		t.Fatalf("first installation ended before registration started: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first registration to start")
+	}
 	secondCalled := false
 	_, err := installBundle(context.Background(), filepath.Join(base, "second"), fixtureBundle(t, "2"), func(context.Context, string) (string, error) {
 		secondCalled = true
@@ -75,9 +86,14 @@ func TestRegistrationIsSerializedAcrossDestinations(t *testing.T) {
 	if secondCalled {
 		t.Fatal("second destination ran registration during active registration")
 	}
-	close(release)
-	if err := <-firstDone; err != nil {
-		t.Fatalf("first install: %v", err)
+	cancelRelease()
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("first install: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first registration to finish")
 	}
 	called := false
 	if _, err := installBundle(context.Background(), filepath.Join(base, "second"), fixtureBundle(t, "2"), func(context.Context, string) (string, error) {
