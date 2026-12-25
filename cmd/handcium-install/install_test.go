@@ -63,7 +63,7 @@ func makeFixtureZip(t *testing.T, entries []fixtureEntry) []byte {
 	var raw bytes.Buffer
 	writer := zip.NewWriter(&raw)
 	for _, entry := range entries {
-		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		header := &zip.FileHeader{Name: filepath.ToSlash(entry.name), Method: zip.Deflate}
 		mode := entry.mode
 		if mode == 0 {
 			mode = 0o600
