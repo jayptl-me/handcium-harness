@@ -33,3 +33,6 @@ PLAN.md
 
 # OS
 .DS_Store
+
+# Built only while assembling a standalone installer.
+cmd/handcium-install/payload/package.zip

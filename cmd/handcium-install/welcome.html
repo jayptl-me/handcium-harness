@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up Handcium</title>
+<style>
+:root{color-scheme:light dark;--paper:#f5f3ee;--card:#fffdf8;--ink:#222620;--muted:#505850;--line:#d8ded3;--accent:#145641;--on:#fff;--chip:#e0ece5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--paper:#181d19;--card:#232b25;--ink:#f3f5ef;--muted:#c0c9c0;--line:#455347;--accent:#a5dec0;--on:#112c21;--chip:#303e34}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink)}
+main{width:min(100% - 32px,640px);margin:clamp(24px,9vh,96px) auto;padding:clamp(24px,6vw,48px);background:var(--card);border:1px solid var(--line);border-radius:28px;box-shadow:0 18px 70px #18342912}
+.mark{display:grid;place-items:center;width:52px;height:52px;font-size:26px;font-weight:650;background:var(--chip);color:var(--accent);border-radius:15px;margin-bottom:26px}
+h1{font-size:clamp(31px,6vw,46px);line-height:1.06;letter-spacing:-.055em;margin:0 0 15px;font-weight:690}
+h2{font-size:1rem;margin:0 0 5px}p{line-height:1.5;color:var(--muted);margin:0 0 14px}
+section{margin:24px 0}.item{padding:14px 0;border-top:1px solid var(--line)}.item:last-child{border-bottom:1px solid var(--line)}.item p{margin:0;font-size:.94rem}
+button{font:inherit;font-weight:650;cursor:pointer;background:var(--accent);color:var(--on);border:0;border-radius:11px;padding:12px 18px}button.secondary{background:var(--chip);color:var(--ink);margin:8px 0}button:disabled{opacity:.7;cursor:wait}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+pre,code{overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:12px;background:var(--paper);border-radius:9px;max-height:16rem;overflow:auto;font-size:.8rem}summary{cursor:pointer}.note{margin-top:14px;font-size:.85rem}[hidden]{display:none!important}
+</style>
+<main>
+  <div class="mark" aria-hidden="true">H</div>
+  <div id="intro">
+    <h1>Set up Handcium</h1>
+    <p>Connect your browser and apps to Handcium on this computer.</p>
+    <section aria-label="What setup does">
+      <div class="item"><h2>Install for this user</h2><p>Add Handcium, its browser extension, and the connector tools in one step.</p></div>
+      <div class="item"><h2>Keep existing app settings</h2><p>Setup adds Handcium to supported apps it finds and flags existing connections for review.</p></div>
+      <div class="item"><h2>Remote access is off</h2><p>ChatGPT access is optional. Start a timed session separately after setup.</p></div>
+    </section>
+    <button id="install">Install Handcium</button>
+    <p id="status" class="note" role="status"></p>
+  </div>
+  <div id="ready" hidden>
+    <h1 id="done" tabindex="-1">Handcium is installed</h1>
+    <p id="result">Choose a connection to finish setting up.</p>
+    <section aria-label="Connections">
+      <div class="item"><h2>Browser</h2><p>Open your Chromium browser's extensions page. Turn on Developer mode, choose Load unpacked, then select this folder.</p>
+        <button id="copy" class="secondary">Copy extension folder</button><p><code id="extension"></code></p><p id="copied" role="status"></p>
+      </div>
+      <div class="item"><h2>Local apps</h2><p>Restart apps that setup connected. In a new session, ask the app to check Handcium's status.</p></div>
+      <div class="item"><h2>ChatGPT and compute boxes</h2><p>Remote access is off. Use your existing ChatGPT connector profile with <code>tunnel --help</code> in this installer when you want a timed session. Existing SSH connections can reach your boxes.</p></div>
+    </section>
+    <details><summary>Setup details</summary><pre id="details"></pre></details>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+$('install').addEventListener('click', async () => {
+  $('install').disabled = true;
+  $('status').textContent = 'Installing Handcium…';
+  try {
+    const response = await fetch('/install', {method: 'POST'});
+    if (!response.ok) throw new Error((await response.text()).trim());
+    const result = await response.json();
+    $('extension').textContent = result.extension;
+    $('details').textContent = result.setup;
+    if (result.review) $('result').textContent = 'Handcium is installed. Check Setup details for app connections that need review.';
+    $('intro').hidden = true;
+    $('ready').hidden = false;
+    $('done').focus();
+  } catch (error) {
+    $('status').textContent = error.message;
+    $('install').disabled = false;
+  }
+});
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('extension').textContent);
+    $('copied').textContent = 'Folder path copied.';
+  } catch {
+    $('copied').textContent = 'Select and copy the folder path above.';
+  }
+});
+</script>
