@@ -15,8 +15,8 @@ const usage = `Handcium Setup
   Open this app                    Start guided setup
   --install                        Install for this user (headless)
   --destination DIRECTORY          Choose an isolated install folder
-  tunnel --profile NAME --project DIR --minutes N --stdio-profile
-                                  Connect a verified stdio-only existing ChatGPT profile
+  tunnel --profile NAME --project DIR --minutes N
+                                  Connect a preflighted stdio-only existing ChatGPT profile
                                   for 1–60 minutes; remote access is always off initially
 `
 

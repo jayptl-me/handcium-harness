@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -17,20 +18,18 @@ import (
 	"github.com/jayptl-me/handcium-harness/internal/sessiondeadline"
 )
 
-var profileName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
-var errHTTPBoundProfile = errors.New("an existing HTTP-bound MCP main is unsupported: no profile or credential was read, no configuration was changed, and no remote session was opened; choose an existing stdio-compatible profile with no HTTP-bound MCP main")
-var errProfileDeclarationRequired = errors.New("existing profiles are refused until their binding is explicitly declared: use --stdio-profile only for an existing profile with no HTTP-bound MCP main; no profile was read and no remote session was opened")
+// Match the pinned v0.0.23 client's profile-name contract.
+var profileName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+var errHTTPBoundProfile = errors.New("the selected profile has an HTTP-bound MCP main: no configuration was changed and no remote session was opened; choose an existing stdio-compatible profile with no HTTP-bound MCP main")
 var hostName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 type tunnelSettings struct {
-	profile      string
-	project      string
-	minutes      int
-	lifetime     time.Duration
-	write        bool
-	httpBound    bool
-	stdioProfile bool
-	aliases      []string
+	profile  string
+	project  string
+	minutes  int
+	lifetime time.Duration
+	write    bool
+	aliases  []string
 }
 
 type tunnelDeps struct {
@@ -57,8 +56,6 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	minutes := fs.Int("minutes", 15, "session length (1–60 minutes)")
 	write := fs.Bool("write", false, "permit writes inside the selected project")
 	boxes := fs.String("boxes", "", "optional comma-separated existing SSH aliases")
-	httpBound := fs.Bool("http-bound", false, "the selected profile has an HTTP-bound MCP main; this installer will reject it before connecting")
-	stdioProfile := fs.Bool("stdio-profile", false, "required: certify that the selected existing profile has no HTTP-bound MCP main")
 	fs.StringVar(&root, "destination", root, "Handcium installation directory")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -68,12 +65,6 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	}
 	if fs.NArg() != 0 || !profileName.MatchString(*profile) || *project == "" || *minutes < 1 || *minutes > 60 {
 		return fmt.Errorf("set --profile, --project and a duration between 1 and 60 minutes")
-	}
-	if *httpBound {
-		return errHTTPBoundProfile
-	}
-	if !*stdioProfile {
-		return errProfileDeclarationRequired
 	}
 	aliases, err := boxAliases(*boxes)
 	if err != nil {
@@ -92,24 +83,24 @@ func runTunnel(parent context.Context, root string, args []string) error {
 	}
 	return startTunnel(parent, root, tunnelSettings{
 		profile: *profile, project: projectRoot, minutes: *minutes,
-		lifetime: time.Duration(*minutes) * time.Minute, write: *write, httpBound: *httpBound,
-		stdioProfile: *stdioProfile, aliases: aliases,
+		lifetime: time.Duration(*minutes) * time.Minute, write: *write,
+		aliases: aliases,
 	}, defaultTunnelDeps())
 }
 
 func startTunnel(parent context.Context, root string, settings tunnelSettings, deps tunnelDeps) error {
-	if settings.httpBound {
-		return errHTTPBoundProfile
-	}
-	if !settings.stdioProfile {
-		return errProfileDeclarationRequired
-	}
 	if !profileName.MatchString(settings.profile) || settings.project == "" ||
 		settings.minutes < 1 || settings.minutes > 60 || settings.lifetime <= 0 {
 		return errors.New("a profile, project and positive bounded session duration are required")
 	}
 	if deps.command == nil || deps.makeTempDir == nil || deps.now == nil {
 		return errors.New("connector test dependencies are incomplete")
+	}
+	// Check the selected effective profile before any grant, state, or client
+	// creation. No unsupported substitute for an HTTP-bound main is started.
+	preservedCommands, err := checkSelectedProfile(settings.profile, deps.environ)
+	if err != nil {
+		return err
 	}
 	if deps.stdout == nil {
 		deps.stdout = io.Discard
@@ -134,6 +125,9 @@ func startTunnel(parent context.Context, root string, settings tunnelSettings, d
 	ctx, cancel := sessiondeadline.Context(parent, deadline)
 	defer cancel()
 	env := scopedSessionEnvironment(deps.environ, []string{
+		// Keep the environment consistent with the complete explicit command list
+		// for consumers that inspect it, rather than retaining an ambient command.
+		"MCP_COMMAND=" + strings.Join(append(preservedCommands, command), "\n"),
 		"HANDCIUM_ROOTS=" + settings.project,
 		"HANDCIUM_HANDS_MODE=safe",
 		"HANDCIUM_STATE_PATH=" + filepath.Join(state, "state.json"),
@@ -160,8 +154,12 @@ func startTunnel(parent context.Context, root string, settings tunnelSettings, d
 			return fmt.Errorf("cannot grant the requested session access: %w", err)
 		}
 	}
-	cmd := deps.command(ctx, binary(root, "tunnel-client"), "run", "--profile", settings.profile,
-		"--health.listen-addr", "127.0.0.1:0", "--mcp.command", command)
+	args := []string{"run", "--profile", settings.profile, "--health.listen-addr", "127.0.0.1:0"}
+	for _, binding := range preservedCommands {
+		args = append(args, "--mcp.command", binding)
+	}
+	args = append(args, "--mcp.command", command)
+	cmd := deps.command(ctx, binary(root, "tunnel-client"), args...)
 	cmd.Dir = state
 	cmd.Env = append(cmd.Env, env...)
 	configureTunnelProcess(cmd)
@@ -181,6 +179,8 @@ func startTunnel(parent context.Context, root string, settings tunnelSettings, d
 
 func scopedSessionEnvironment(base, overrides []string) []string {
 	reserved := make(map[string]bool)
+	reserved["MCP_SERVER_URL"] = true
+	reserved["MCP_COMMAND"] = true
 	for _, suffix := range []string{
 		"ROOTS", "HANDS_MODE", "STATE_PATH", "ALLOW_PATH", "RELATED_PATH",
 		"REQUESTS_DIR", "STEPS_DIR", "BOXES", "SESSION_DEADLINE", "SESSION_ID", "CWD",
@@ -191,7 +191,7 @@ func scopedSessionEnvironment(base, overrides []string) []string {
 	env := make([]string, 0, len(base)+len(overrides)*2)
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		if reserved[key] {
+		if reserved[key] || runtime.GOOS == "windows" && reserved[strings.ToUpper(key)] {
 			continue
 		}
 		env = append(env, entry)
