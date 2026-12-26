@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jayptl-me/handcium-harness/internal/lease"
 	"github.com/jayptl-me/handcium-harness/tabdriver"
@@ -62,5 +63,17 @@ func TestAttachWakesAParkedTabOnce(t *testing.T) {
 				t.Fatalf("tab=%v err=%v, want ok=%v", tab, err, tc.ok)
 			}
 		})
+	}
+}
+
+// The first turn after a quiet hour starts the bridge and must wait for it.
+func TestAwaitBridgeWaitsForAFreshBridgeAndGivesUp(t *testing.T) {
+	asked := 0
+	if !awaitBridge(5*time.Second, func() bool { asked++; return asked == 3 }) || asked != 3 {
+		t.Fatalf("asked %d times, want to stop at the third, ready one", asked)
+	}
+	start := time.Now()
+	if awaitBridge(300*time.Millisecond, func() bool { return false }) || time.Since(start) > 3*time.Second {
+		t.Fatal("a bridge that never answers must end the wait")
 	}
 }

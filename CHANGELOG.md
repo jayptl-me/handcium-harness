@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The first message after a quiet hour waits until the browser bridge is up again instead of failing.
 - Notes on limits and recoveries live in `~/.local/state/handcium-harness`, one folder per browser profile. Before, they landed in the open project.
 - A ChatGPT answer that comes in several messages arrives whole. Before, only the last part did.
 - An answer that talks about rate limits no longer pauses the account for an hour.

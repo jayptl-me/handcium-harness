@@ -318,6 +318,24 @@ func ensureBridge() {
 		return
 	}
 	go func() { _ = cmd.Wait() }()
+	awaitBridge(bridgeStartWait, func() bool { return tabdriver.HealthState(tabdriver.Health()) == "awake" })
+}
+
+// bridgeStartWait covers the bridge's own start and the extension finding it
+// again; it sleeps when nobody uses it, so most first turns pass through here.
+const bridgeStartWait = 25 * time.Second
+
+// awaitBridge gives a freshly started bridge time to be used. Without it the
+// turn that woke the bridge was refused by it.
+func awaitBridge(limit time.Duration, ready func() bool) bool {
+	for end := time.Now().Add(limit); ; time.Sleep(200 * time.Millisecond) {
+		if ready() {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
 }
 
 // driverMode selects the browser driver: "bridge" (default, the extension
