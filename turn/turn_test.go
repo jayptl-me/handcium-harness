@@ -1758,3 +1758,31 @@ func TestWaitStaysWhileThePageIsStillWorking(t *testing.T) {
 		}
 	}
 }
+
+type limitPacer struct {
+	PacerIface
+	noted []string
+}
+
+func (p *limitPacer) NoteLimit(text, _ string) bool { p.noted = append(p.noted, text); return true }
+
+// An answer about rate limits paused the account for an hour.
+func TestAskTakesOnlyANoticeForALimit(t *testing.T) {
+	fastCadence(t)
+	for text, want := range map[string]int{
+		"You've reached your message limit.":                                            1,
+		"Three failure patterns: rate limits and timeouts. " + strings.Repeat("x", 300): 0,
+	} {
+		old := Pacer
+		p := &limitPacer{PacerIface: old}
+		Pacer = p
+		rec, _ := json.Marshal(map[string]any{"ok": true, "status": "done", "text": text, "messageId": "m2"})
+		page, _ := json.Marshal(map[string]any{"composer": true, "assistants": 1, "url": "https://chatgpt.com/c/abc12345", "text": "shown", "draft": "ask"})
+		tab := &fakeTab{samples: []string{strings.Replace(string(page), "shown", "", 1), strings.Replace(string(page), "shown", "", 1), string(page)}, records: []string{`{"ok":false,"why":"none"}`, string(rec)}}
+		res, err := (&Conversation{Tab: tab, Site: testSite("RECORD", true, 45)}).Ask(context.Background(), "ask", 5, nil, nil)
+		Pacer = old
+		if err != nil || len(p.noted) != want || res.Limit != (want == 1) {
+			t.Errorf("%.30q: noted %d limit %v err %v, want %d", text, len(p.noted), res.Limit, err, want)
+		}
+	}
+}

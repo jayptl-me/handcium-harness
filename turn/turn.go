@@ -1076,7 +1076,10 @@ func (c *Conversation) Ask(ctx context.Context, text string, limitS float64, pro
 	if result.Outcome == "completed" || result.Outcome == "cancelled" {
 		ReceiptClear(c.Site.ID, c.Session)
 	}
-	if Pacer.NoteLimit(result.Text, c.Site.ID) {
+	// A finished answer of some length may talk about limits; only a short text,
+	// or one that is no finished answer, can be the account's own notice.
+	answered := result.Source == "record" && result.Done && len(result.Text) >= 300
+	if !answered && Pacer.NoteLimit(result.Text, c.Site.ID) {
 		result.Limit = true
 	}
 	return result, nil

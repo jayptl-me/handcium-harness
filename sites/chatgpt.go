@@ -47,25 +47,29 @@ const chatgptRecordRaw = `(async () => {
   const r = await fetch('/backend-api/conversation/' + m[1], {headers: h});
   if (!r.ok) return JSON.stringify({ok: false, why: 'record ' + r.status});
   const j = await r.json();
-  let best = null;
-  for (const node of Object.values(j.mapping || {})) {
-    const msg = node.message || {};
-    const author = msg.author || {};
-    const content = msg.content || {};
-    if (author.role !== 'assistant') continue;
-    if (content.content_type !== 'text') continue;
-    if (msg.recipient && msg.recipient !== 'all') continue;
-    const parts = (content.parts || []).filter(p => typeof p === 'string');
-    if (!parts.length) continue;
-    const at = msg.create_time || 0;
-    if (!best || at > best.at) {
-      best = {at: at, id: msg.id, text: parts.join('\n'),
-              status: msg.status || null, endTurn: msg.end_turn === undefined ? null : msg.end_turn};
+  // One answer can be several messages (a main part, then a correction), each
+  // marked as final. It is everything visible since the last user message.
+  const said = [];
+  for (let id = j.current_node, g = 0; id && g < 500; g++) {
+    const node = (j.mapping || {})[id] || {};
+    const msg = node.message || {}, role = (msg.author || {}).role, content = msg.content || {};
+    if (role === 'user') break;
+    if (role === 'assistant' && content.content_type === 'text' && (!msg.recipient || msg.recipient === 'all') &&
+        (!msg.channel || msg.channel === 'final')) {
+      const text = (content.parts || []).filter(p => typeof p === 'string').join('\n');
+      if (text.trim()) said.unshift({msg, text});
     }
+    id = node.parent;
   }
-  if (!best) return JSON.stringify({ok: false, why: 'no assistant text yet'});
+  if (!said.length) return JSON.stringify({ok: false, why: 'no assistant text yet'});
+  const last = said[said.length - 1].msg;
+  const best = {id: last.id, text: said.map(s => s.text).join('\n\n'), status: last.status || null,
+                endTurn: last.end_turn === undefined ? null : last.end_turn};
+  // A finished message is not a finished turn while the page can still be stopped.
+  const busy = [...document.querySelectorAll('button')].some(b =>
+    b.getAttribute('aria-label') === 'Stop' && b.getBoundingClientRect().width > 0);
   return JSON.stringify({ok: true, conversationId: m[1], messageId: best.id,
-                         text: best.text, status: best.status, endTurn: best.endTurn});
+                         text: best.text, status: best.status, endTurn: best.endTurn, busy: busy});
 })()`
 
 var ChatGPTRecord = strings.Replace(chatgptRecordRaw, "%s", chatgptToken, 1)
@@ -92,6 +96,9 @@ const chatgptDelete = `(async () => {
 })()`
 
 func chatgptDone(record map[string]any) bool {
+	if busy, _ := record["busy"].(bool); busy {
+		return false
+	}
 	if record["status"] != "finished_successfully" {
 		return false
 	}
