@@ -61,7 +61,10 @@ func plain(err error) string {
 	if errors.As(err, &te) {
 		return text
 	}
-	return fmt.Sprintf("%s: %s", typeShort(err), text)
+	if name := typeShort(err); name != "errorString" && name != "wrapError" {
+		return name + ": " + text
+	}
+	return text
 }
 
 // statusLine is what the harness is doing, without asking the model. The
@@ -271,11 +274,86 @@ func (s *Server) compact(ctx context.Context, sessionID string, conv *turn.Conve
 		}
 		return false, "", fmt.Sprintf("the new chat did not accept the brief (%s)", why)
 	}
+	s.rememberChat(sessionID, fresh)
 	// Point this session at the new tab; the next turn restates the contract.
 	s.stateUpdate(sessionID, map[string]any{"tabId": fresh.TabID(), "spoke": false}, []string{"protocol"})
 	conv.Close(ctx)
 	s.logf("compaction: moved to tab %d with %d chars of brief", fresh.TabID(), len(text))
 	return true, text, ""
+}
+
+// ---- own chats --------------------------------------------------------------
+
+// rememberChat records a chat this session itself opened. Only those may be
+// deleted later; a chat that was joined is somebody else's.
+func (s *Server) rememberChat(sessionID string, conv *turn.Conversation) {
+	if conv == nil || conv.OpenedAt.IsZero() {
+		return
+	}
+	url := conv.URL()
+	if now, err := conv.Settled(s.baseCtx()); err == nil && now.URL != "" {
+		url = now.URL // a new chat gets its address only after the first message
+	}
+	id := conv.Site.ConversationIn(url)
+	if id == "" {
+		return
+	}
+	s.mutateState(func(state map[string]any) {
+		sessions := sessionsOf(state)
+		e, _ := sessions[sessionID].(map[string]any)
+		if e == nil {
+			e = map[string]any{}
+		}
+		made, _ := e["madeChats"].([]any)
+		for _, m := range made {
+			if have, _ := m.(map[string]any); strField(have, "id") == id {
+				return
+			}
+		}
+		e["madeChats"] = append(made, map[string]any{
+			"id": id, "site": conv.Site.ID, "openedAt": float64(conv.OpenedAt.Unix())})
+		sessions[sessionID] = e
+		state["sessions"] = sessions
+	})
+}
+
+// deleteOwnChats deletes every chat rememberChat recorded, one by one, and
+// says in one sentence what really happened. A chat it could not delete stays
+// recorded so the command can be repeated.
+func (s *Server) deleteOwnChats(ctx context.Context, sessionID string) string {
+	made, _ := entryOf(s.loadState(), sessionID)["madeChats"].([]any)
+	if len(made) == 0 {
+		return "this session has no web chat of its own to delete"
+	}
+	if s.EnsureBridge != nil {
+		s.EnsureBridge()
+	}
+	conv, _, err := s.conversationFor(ctx, sessionID, "")
+	if err != nil {
+		return "nothing was deleted: " + plain(err)
+	}
+	left, why := []any{}, ""
+	for _, m := range made {
+		chat, _ := m.(map[string]any)
+		err := errors.New("it is on another site")
+		if strField(chat, "site") == conv.Site.ID {
+			// A minute of slack: the site's clock is not ours.
+			opened := time.Unix(int64(floatField(chat, "openedAt")), 0).Add(-time.Minute)
+			err = conv.DeleteChat(ctx, strField(chat, "id"), opened)
+		}
+		if err != nil {
+			left, why = append(left, m), err.Error()
+		}
+	}
+	gone := len(made) - len(left)
+	if gone > 0 {
+		conv.Close(ctx)
+		s.stateUpdate(sessionID, map[string]any{"madeChats": left}, []string{"tabId", "spoke", "protocol"})
+	}
+	if len(left) > 0 {
+		return fmt.Sprintf("deleted %d of %d web chats; the rest stayed: %s", gone, len(made), why)
+	}
+	return fmt.Sprintf("deleted from the account: %d web chat(s) this session opened", gone)
 }
 
 // ---- prompt -----------------------------------------------------------------
@@ -344,6 +422,11 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 			finish("end_turn")
 			return
 		}
+		if taken.Delete {
+			s.say(sessionID, "_("+s.deleteOwnChats(pctx, sessionID)+")_", sysutil.RandID("msg_", 6))
+			finish("end_turn")
+			return
+		}
 		if taken.Compact {
 			compaction = true
 		} else {
@@ -359,15 +442,19 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 	sentText := ""
 	settling := false
 	stream := func(answerSoFar string) {
+		waiting := strings.HasPrefix(answerSoFar, "still waiting:")
 		if !settling {
 			settling = true
 			// The first sign of life from the page: say plainly that the
 			// turn is still settling instead of leaving the wait silent.
-			if strings.HasPrefix(answerSoFar, "still waiting:") {
+			if waiting {
 				s.notice(sessionID, "Waiting for the reply to settle", answerSoFar, "info")
 			} else {
 				s.notice(sessionID, "Waiting for the reply to settle", "The page is answering; waiting for the reply to finish.", "info")
 			}
+		}
+		if waiting {
+			return // a wait is not part of the answer
 		}
 		delta := ""
 		if strings.HasPrefix(answerSoFar, sentText) {
@@ -497,6 +584,7 @@ func (s *Server) runTurn(ctx context.Context, sess *Session, sessionID, userText
 		s.mu.Unlock()
 	}()
 	s.announceChat(sessionID, conv)
+	defer s.rememberChat(sessionID, conv)
 
 	if compaction {
 		s.notice(sessionID, "Compacting the chat", "Asking the page for a short handover brief before opening a fresh chat.", "info")

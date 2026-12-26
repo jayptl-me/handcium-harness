@@ -186,6 +186,11 @@ func (d driverWrap) ActivateTab(ctx context.Context, tabID int) error {
 	return nil
 }
 
+// parked: the browser froze or discarded the tab and wants a reload first.
+func parked(err error) bool {
+	return strings.Contains(err.Error(), turn.FrozenMarker) || strings.Contains(err.Error(), "discarded by the browser")
+}
+
 func (d driverWrap) Attach(ctx context.Context, tabID int) (turn.Tab, error) {
 	if d.owner == "" || tabID <= 0 {
 		return nil, errors.New("cannot attach without an owned tab")
@@ -193,7 +198,15 @@ func (d driverWrap) Attach(ctx context.Context, tabID int) (turn.Tab, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	v, err := tabdriver.Call("attach", map[string]any{"agent": d.owner, "tabId": tabID, "requireOwner": true})
+	attach := map[string]any{"agent": d.owner, "tabId": tabID, "requireOwner": true}
+	v, err := tabdriver.Call("attach", attach)
+	if err != nil && parked(err) {
+		// Browsers park a tab that waits in the background, so a second message
+		// minutes later meets one. The reload carries the same ownership check.
+		if _, rerr := (&tabdriver.Tab{ID: tabID, Owner: d.owner}).Reload(20); rerr == nil {
+			v, err = tabdriver.Call("attach", attach)
+		}
+	}
 	if err != nil {
 		return nil, mapErr(err)
 	}

@@ -4,9 +4,12 @@ import "strings"
 
 // The page keeps the previous turn's composer in the DOM, hidden, so the
 // composer is always the visible one.
-const chatgptComposer = "(([...document.querySelectorAll('div.ProseMirror')]" +
+// A dot is an agent the person talks to, not a chat to drive: on its page there
+// is no composer for us, so nothing can be cleared, typed or sent there.
+const chatgptComposer = "(/^\\/dots(\\/|$)/.test(location.pathname) ? null :" +
+	" (([...document.querySelectorAll('div.ProseMirror')]" +
 	".find(e => e.getBoundingClientRect().width > 0))" +
-	" || document.querySelector('#prompt-textarea'))"
+	" || document.querySelector('#prompt-textarea')))"
 
 var chatgptSample = buildSampleScript(sampleSpec{
 	preamble: `  const form = c && c.closest('form');
@@ -67,6 +70,19 @@ const chatgptRecordRaw = `(async () => {
 
 var ChatGPTRecord = strings.Replace(chatgptRecordRaw, "%s", chatgptToken, 1)
 
+const chatgptDelete = `(async () => {
+  %s
+  const url = '/backend-api/conversation/' + __CHAT__;
+  const r = await fetch(url, {headers: h});
+  if (r.status === 404) return JSON.stringify({ok: true});
+  if (!r.ok) return JSON.stringify({ok: false, why: 'record ' + r.status});
+  const made = (await r.json()).create_time;
+  const at = typeof made === 'number' ? made : Date.parse(made) / 1000;
+  if (!(at >= __AFTER__)) return JSON.stringify({ok: false, why: 'that chat is older than this session'});
+  const d = await fetch(url, {method: 'PATCH', headers: h, body: JSON.stringify({is_visible: false})});
+  return JSON.stringify(d.ok ? {ok: true} : {ok: false, why: 'delete ' + d.status});
+})()`
+
 func chatgptDone(record map[string]any) bool {
 	if record["status"] != "finished_successfully" {
 		return false
@@ -77,8 +93,9 @@ func chatgptDone(record map[string]any) bool {
 
 // ChatGPT is the measured default site.
 var ChatGPT = &Site{
-	ID:                "chatgpt",
-	Home:              "https://chatgpt.com/",
+	ID: "chatgpt",
+	// The bare address forwards to a dot on accounts that have one.
+	Home:              "https://chatgpt.com/?model=auto",
 	ConvPattern:       `/c/([0-9a-f-]{8,})`,
 	TitleStripPattern: `^ChatGPT\s*[-–|]?\s*`,
 	LimitPatterns: []string{
@@ -98,6 +115,7 @@ var ChatGPT = &Site{
 	Clear:            proseMirrorClear,
 	Record:           ChatGPTRecord,
 	RecordKind:       "rest",
+	Delete:           strings.Replace(chatgptDelete, "%s", chatgptToken, 1),
 	StatesCompletion: true,
 	DoneFunc:         chatgptDone,
 }

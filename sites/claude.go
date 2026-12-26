@@ -10,7 +10,9 @@ var ClaudeSample = buildSampleScript(sampleSpec{
 	extraFields:  `    streaming: !!document.querySelector('[data-is-streaming="true"]'),`,
 	textExpr: `mine.map(e => {
       const m = e.querySelector('.standard-markdown, .progressive-markdown');
-      return ((m || e).innerText || '');
+      if (m) return m.innerText || '';
+      // No answer yet: what is there is the "thinking" status, not text.
+      return document.querySelector('[data-is-streaming="true"]') ? '' : (e.innerText || '');
     }).join('\n\n')`,
 })
 
@@ -91,6 +93,20 @@ const claudeRecord = `(async () => {
   });
 })()`
 
+const claudeDelete = `(async () => {
+  const hit = (document.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith('lastActiveOrg='));
+  if (!hit) return JSON.stringify({ok: false, why: 'no organization'});
+  const url = '/api/organizations/' + decodeURIComponent(hit.slice(14)) + '/chat_conversations/' + __CHAT__;
+  const opt = {credentials: 'include', headers: {accept: 'application/json'}};
+  const r = await fetch(url, opt);
+  if (r.status === 404) return JSON.stringify({ok: true});
+  if (!r.ok) return JSON.stringify({ok: false, why: 'record ' + r.status});
+  const at = Date.parse((await r.json()).created_at) / 1000;
+  if (!(at >= __AFTER__)) return JSON.stringify({ok: false, why: 'that chat is older than this session'});
+  const d = await fetch(url, {...opt, method: 'DELETE'});
+  return JSON.stringify(d.ok ? {ok: true} : {ok: false, why: 'delete ' + d.status});
+})()`
+
 func claudeDone(record map[string]any) bool {
 	if record["status"] != "end_turn" {
 		return false
@@ -126,6 +142,7 @@ var Claude = &Site{
 	Clear:            proseMirrorClear,
 	Record:           claudeRecord,
 	RecordKind:       "rest",
+	Delete:           claudeDelete,
 	StatesCompletion: true,
 	DoneFunc:         claudeDone,
 }

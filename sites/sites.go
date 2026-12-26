@@ -32,7 +32,10 @@ type Site struct {
 	Clear             string
 	Record            string
 	RecordKind        string
-	StatesCompletion  bool
+	// Delete removes chat __CHAT__ unless it was made before __AFTER__ (unix
+	// seconds); "" = this site has no way to.
+	Delete           string
+	StatesCompletion bool
 	// nil means "use the turn algorithm's measured default".
 	SettleS      *float64
 	SampleS      *float64

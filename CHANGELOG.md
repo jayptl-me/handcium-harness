@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A second message in a chat whose tab the browser had put to sleep wakes the tab instead of failing.
+- `/delete-chat` deletes the web chats a session opened itself, and only those (ChatGPT and Claude).
+- ChatGPT opens an empty chat again. On accounts with a dot, the old address led to the dot's page; nothing is typed there now.
+- "Thinking" and "still waiting" lines no longer end up inside the answer.
 - A chat started from any project folder finds the browser bridge's key, and a missing key is explained in plain words.
 - Web access can be turned on for a set time and turns itself off.
 - A chat can be given the whole computer. Handcium's own access files stay blocked.

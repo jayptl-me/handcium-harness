@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -249,6 +250,8 @@ type Conversation struct {
 	// ("settle_hard_s", ...); empty means measured defaults stand.
 	Patience map[string]float64
 	ChatID   string
+	// OpenedAt is when Open made this chat; zero for a chat joined later.
+	OpenedAt time.Time
 
 	before int
 	url    string
@@ -341,10 +344,14 @@ func Open(ctx context.Context, driver Driver, site *sites.Site, session string, 
 			return nil, err
 		}
 	}
-	conv := &Conversation{Tab: tab, Site: site, Session: session, Driver: driver}
+	conv := &Conversation{Tab: tab, Site: site, Session: session, Driver: driver, OpenedAt: time.Now()}
 	if err := conv.Boot(ctx, 0); err != nil {
 		releaseClaimed(tab)
 		return nil, err
+	}
+	if conv.ChatID != "" {
+		releaseClaimed(tab)
+		return nil, turnErr("%s opened an existing chat instead of a new one; nothing was typed", site.Host())
 	}
 	return conv, nil
 }
@@ -1104,6 +1111,31 @@ func (c *Conversation) Stop(ctx context.Context) bool {
 		return false
 	}
 	return o.OK
+}
+
+// DeleteChat removes one chat from the account, refusing any made before
+// after. The page answers for the result; nothing is assumed deleted.
+func (c *Conversation) DeleteChat(ctx context.Context, id string, after time.Time) error {
+	if c.Site.Delete == "" {
+		return turnErr("deleting a chat is not supported on %s", c.Site.Host())
+	}
+	raw, err := c.Tab.Eval(ctx, c.js(c.Site.Delete, map[string]string{
+		"chat": strconv.Quote(id), "after": strconv.FormatInt(after.Unix(), 10),
+	}))
+	if err != nil {
+		return err
+	}
+	var got struct {
+		OK  bool   `json:"ok"`
+		Why string `json:"why"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &got); err != nil {
+		return fmt.Errorf("the page's answer was not JSON: %w", err)
+	}
+	if !got.OK {
+		return turnErr("%s", got.Why)
+	}
+	return nil
 }
 
 // Close closes this chat's tab, then any empty shell we are responsible

@@ -228,6 +228,7 @@ type scriptTab struct {
 	records []string
 	lastRec string
 	sendErr error
+	sent    bool
 }
 
 func (t *scriptTab) ID() int                      { return t.id }
@@ -247,7 +248,11 @@ func (t *scriptTab) Eval(_ context.Context, script string) (string, error) {
 		}
 		return t.lastRec, nil
 	case strings.Contains(script, "SAMPLE"):
-		return `{"composer":true,"stop":true,"url":"https://chatgpt.com/c/12345678","title":"Chat","assistants":1,"fresh":true,"text":"answer"}`, nil
+		url := "https://chatgpt.com/"
+		if t.sent {
+			url += "c/12345678" // the address appears with the first message
+		}
+		return `{"composer":true,"stop":true,"url":"` + url + `","title":"Chat","assistants":1,"fresh":true,"text":"answer"}`, nil
 	case strings.Contains(script, "TYPE"):
 		if t.sendErr != nil {
 			return "", t.sendErr
@@ -261,6 +266,7 @@ func (t *scriptTab) Eval(_ context.Context, script string) (string, error) {
 		if t.sendErr != nil {
 			return "", t.sendErr
 		}
+		t.sent = true
 		return `{"ok":true}`, nil
 	default:
 		return `{}`, nil

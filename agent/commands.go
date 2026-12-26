@@ -22,16 +22,18 @@ var commandSpecs = []commandSpec{
 	{"read", "Switch this session to Read only: nothing written or run", ""},
 	{"goal", "Set or show this thread's standing goal", "the goal, or clear"},
 	{"compact", "Summarise this chat into a new one, so a long thread stays usable", ""},
+	{"delete-chat", "Delete the web chats this session opened, and only those", ""},
 	{"status", "What the harness is doing right now, without asking the model", ""},
 	{"help", "List the commands", ""},
 }
 
 // CmdResult is one handled command: exactly one of Reply (final answer),
-// Compact (run compaction), or Prompt (rewritten task) is set.
+// Compact (run compaction), Delete (delete own chats), or Prompt (rewritten task) is set.
 type CmdResult struct {
 	Reply   string
 	Prompt  string
 	Compact bool
+	Delete  bool
 	Handled string
 }
 
@@ -144,6 +146,11 @@ func (defaultCommands) Handle(text, mode string, switchMode func(string), status
 			return reply("_(/compact takes no arguments)_")
 		}
 		return &CmdResult{Compact: true, Handled: name}
+	case "/delete-chat":
+		if rest != "" {
+			return reply("_(/delete-chat takes no arguments)_")
+		}
+		return &CmdResult{Delete: true, Handled: name}
 	case "/plan":
 		if rest == "" {
 			return reply("_(tell me what to plan: `/plan <the task>`)_")

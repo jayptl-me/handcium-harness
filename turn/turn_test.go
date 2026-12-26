@@ -1296,14 +1296,14 @@ func TestOpenLifecycle(t *testing.T) {
 	// EnsureWindow succeeds, Claim succeeds, !active calls ActivateTab, Boot populates URL/ChatID/before.
 	tab := &fakeTab{
 		id:      11,
-		samples: []string{`{"composer":true,"url":"https://chatgpt.com/c/aaaabbbb","assistants":2}`},
+		samples: []string{`{"composer":true,"url":"https://chatgpt.com/","assistants":0}`},
 	}
 	drv := &fakeDriver{ensureWinID: 99, claimTabs: []Tab{tab}}
 	conv, err := Open(context.Background(), drv, site, "s1", false)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if conv.TabID() != 11 || conv.URL() != "https://chatgpt.com/c/aaaabbbb" || conv.BeforeCount() != 2 || conv.ChatID != "aaaabbbb" {
+	if conv.TabID() != 11 || conv.URL() != "https://chatgpt.com/" || conv.BeforeCount() != 0 || conv.ChatID != "" || conv.OpenedAt.IsZero() {
 		t.Fatalf("conv state: tab=%d url=%q before=%d chat=%q", conv.TabID(), conv.URL(), conv.BeforeCount(), conv.ChatID)
 	}
 	if len(drv.activated) != 1 || drv.activated[0] != 11 {
@@ -1714,5 +1714,21 @@ func TestHelpersAccessorsAndNoopSeams(t *testing.T) {
 	badSampleConv := &Conversation{Tab: &fakeTab{samples: []string{"not-json"}}, Site: custom}
 	if _, err := badSampleConv.Sample(context.Background()); err == nil {
 		t.Fatal("bad sample JSON must error")
+	}
+}
+
+// A site can answer its home address with a chat the person already has. Open
+// promises a new one, so it must give the tab back instead of typing there.
+func TestOpenRefusesAnExistingChat(t *testing.T) {
+	fastCadence(t)
+	tab := &fakeTab{id: 12, samples: []string{
+		`{"composer":true,"url":"https://chatgpt.com/c/aaaabbbb","assistants":2}`}}
+	drv := &fakeDriver{ensureWinID: 99, claimTabs: []Tab{tab}}
+	conv, err := Open(context.Background(), drv, testSite("RECORD", true, 45), "s1", false)
+	if conv != nil || err == nil || !strings.Contains(err.Error(), "existing chat") {
+		t.Fatalf("conv=%v err=%v, want the existing-chat stop", conv, err)
+	}
+	if !tab.closed || len(tab.types) != 0 {
+		t.Fatalf("closed=%v typed=%v, want the tab released and nothing typed", tab.closed, tab.types)
 	}
 }
