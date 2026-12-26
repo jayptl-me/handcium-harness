@@ -1523,7 +1523,7 @@ func TestAskLifecycleAndReceipts(t *testing.T) {
 		},
 		records: []string{
 			`{"ok":true,"status":"done","text":"old","messageId":"m1"}`,
-			`{"ok":true,"status":"done","text":"new exact","messageId":"m2"}`,
+			`{"ok":true,"status":"done","text":"You have reached your message limit.","messageId":"m2"}`,
 		},
 	}
 	conv = &Conversation{Tab: tab, Site: site, Session: "ask2", before: 1, ChatID: "abc12345"}
@@ -1531,7 +1531,7 @@ func TestAskLifecycleAndReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
-	if res.Outcome != "completed" || res.Text != "new exact" || !res.Limit {
+	if res.Outcome != "completed" || res.Text != "You have reached your message limit." || !res.Limit {
 		t.Fatalf("Ask result: %+v", res)
 	}
 	if ReceiptRead(site.ID, "ask2") != nil {
@@ -1777,6 +1777,8 @@ func TestAskTakesOnlyANoticeForALimit(t *testing.T) {
 	for text, want := range map[string]int{
 		"You've reached your message limit.":                                            1,
 		"Three failure patterns: rate limits and timeouts. " + strings.Repeat("x", 300): 0,
+		`TOOL {"name":"tool_search","arguments":{"query":"free usage limits"}}`:         0,
+		"You have hit a rate limit in nginx: raise limit_req_zone.":                     0,
 	} {
 		old := Pacer
 		p := &limitPacer{PacerIface: old}

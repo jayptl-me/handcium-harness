@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -1030,6 +1031,9 @@ func (c *Conversation) Wait(ctx context.Context, opts WaitOptions) (Result, erro
 	return finish(Result{Outcome: outcome, Text: lastText, URL: url})
 }
 
+// LimitNotice is an account's own notice as the whole reply.
+var LimitNotice = regexp.MustCompile(`(?is)^\W*you(?:'ve|’ve| have) (?:hit|reached) (?:your|the) .{0,60}limit.{0,200}$`)
+
 // Ask sends one message, then waits for this turn's answer. A cooldown the
 // account itself asked for is respected before anything is typed.
 func (c *Conversation) Ask(ctx context.Context, text string, limitS float64, progress func(string), shouldStop func() bool) (Result, error) {
@@ -1076,10 +1080,10 @@ func (c *Conversation) Ask(ctx context.Context, text string, limitS float64, pro
 	if result.Outcome == "completed" || result.Outcome == "cancelled" {
 		ReceiptClear(c.Site.ID, c.Session)
 	}
-	// A finished answer of some length may talk about limits; only a short text,
-	// or one that is no finished answer, can be the account's own notice.
-	answered := result.Source == "record" && result.Done && len(result.Text) >= 300
-	if !answered && Pacer.NoteLimit(result.Text, c.Site.ID) {
+	// A finished reply may talk about limits, or ask for a search about them. It
+	// is the account's own notice only when that is all it says.
+	answered := result.Source == "record" && result.Done
+	if (!answered || LimitNotice.MatchString(result.Text)) && Pacer.NoteLimit(result.Text, c.Site.ID) {
 		result.Limit = true
 	}
 	return result, nil

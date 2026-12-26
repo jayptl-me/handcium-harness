@@ -24,10 +24,6 @@ import (
 // Only the request goes.
 var requestTag = regexp.MustCompile(`(?s)<user_request>\s*(.*?)\s*</user_request>`)
 
-// limitNotice is an account's own notice as the whole reply, not an answer
-// that talks about limits.
-var limitNotice = regexp.MustCompile(`(?is)^\W*you(?:'ve|’ve| have) (?:hit|reached) (?:your|the) .{0,60}limit.{0,200}$`)
-
 func unwrap(raw string) string {
 	if m := requestTag.FindStringSubmatch(raw); m != nil {
 		return strings.TrimSpace(m[1])
@@ -627,7 +623,7 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 	}
 
 	if result.Limit {
-		if limitNotice.MatchString(result.Text) {
+		if turn.LimitNotice.MatchString(result.Text) {
 			unread = "the account reached its limit: " + strings.TrimSpace(result.Text)
 		}
 		s.say(sessionID, "\n\n_(the account said it is throttled, so no further messages go out until the cooldown ends)_", messageID)
