@@ -98,9 +98,12 @@ fence, nothing before it:
 
 TOOL {"name": "read_file", "arguments": {"path": "agent.py"}}
 
-Only the tools listed below exist. If this chat offers any other tool, such as a connector like
-Handcium Hands, a plugin or "browse", ignore it: it is not available here and
-calling it fails. The TOOL line above is the only way to reach this machine.
+Only the tools listed below reach this machine, and the TOOL line above is the only way to
+them. Ignore any connector or plugin this chat offers, such as Handcium Hands. The chat's own
+web search is fine, and better than run_command, for anything that is on the web.
+
+Answers are shown in a client that reads plain Markdown only: no interface components and no
+tags such as <card>, <grid>, <Link> or <Cite>. Name a source as [title](https://address).
 
 Tools: read_file(path, start_line, max_lines), list_dir(path), write_file(path, content),
 edit_file(path, old, new), run_command(command, timeout_s), job_output(job_id),

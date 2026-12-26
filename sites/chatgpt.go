@@ -67,11 +67,21 @@ const chatgptRecordRaw = `(async () => {
   const text = said.reduce((all, s) => all.includes(s.text.trim()) ? all : (all ? all + '\n\n' : '') + s.text, '');
   const best = {id: last.id, text: text, status: last.status || null,
                 endTurn: last.end_turn === undefined ? null : last.end_turn};
+  // Where the answer's source marks lead: turn1search0 -> address.
+  const refs = {};
+  for (const node of Object.values(j.mapping || {})) {
+    for (const group of ((node.message || {}).metadata || {}).search_result_groups || []) {
+      for (const e of group.entries || []) {
+        const r = e.ref_id;
+        if (r && e.url) refs['turn' + r.turn_index + r.ref_type + r.ref_index] = e.url;
+      }
+    }
+  }
   // A finished message is not a finished turn while the page can still be stopped.
   const busy = [...document.querySelectorAll('button')].some(b =>
     b.getAttribute('aria-label') === 'Stop' && b.getBoundingClientRect().width > 0);
   return JSON.stringify({ok: true, conversationId: m[1], messageId: best.id,
-                         text: best.text, status: best.status, endTurn: best.endTurn, busy: busy});
+                         text: best.text, status: best.status, endTurn: best.endTurn, busy: busy, refs: refs});
 })()`
 
 var ChatGPTRecord = strings.Replace(chatgptRecordRaw, "%s", chatgptToken, 1)

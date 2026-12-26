@@ -585,7 +585,7 @@ func TestConfirmSentExistingURLTimesOut(t *testing.T) {
 		},
 	}
 	conv := &Conversation{Tab: tab, Site: site, ChatID: "abc12345", before: 1}
-	err := conv.confirmSent(context.Background())
+	err := conv.confirmSent(context.Background(), "")
 	var te *TurnError
 	if !errors.As(err, &te) {
 		t.Fatalf("confirmSent on existing chat URL with no turn start: got err=%v, want *TurnError timeout", err)
@@ -612,7 +612,7 @@ func TestConfirmSentBootInitializesChatID(t *testing.T) {
 	if conv.ChatID != "deadbeef1234" {
 		t.Fatalf("Boot did not initialize ChatID from URL: got %q, want %q", conv.ChatID, "deadbeef1234")
 	}
-	err := conv.confirmSent(context.Background())
+	err := conv.confirmSent(context.Background(), "")
 	var te *TurnError
 	if !errors.As(err, &te) {
 		t.Fatalf("confirmSent after Boot on attached chat: got err=%v, want *TurnError", err)
@@ -806,7 +806,7 @@ func TestPressEnterAndConfirmSentErrors(t *testing.T) {
 	// confirmSent Sample error.
 	sampleErr := errors.New("sample failed")
 	convSampleErr := &Conversation{Tab: &fakeTab{sampleErrs: []error{sampleErr}}, Site: site}
-	if err := convSampleErr.confirmSent(context.Background()); !errors.Is(err, sampleErr) {
+	if err := convSampleErr.confirmSent(context.Background(), ""); !errors.Is(err, sampleErr) {
 		t.Fatalf("confirmSent sample err = %v, want %v", err, sampleErr)
 	}
 
@@ -818,7 +818,7 @@ func TestPressEnterAndConfirmSentErrors(t *testing.T) {
 		Site:   site,
 		before: 0,
 	}
-	if err := convCancel.confirmSent(ctx); !errors.Is(err, context.Canceled) {
+	if err := convCancel.confirmSent(ctx, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("confirmSent cancel err = %v, want context.Canceled", err)
 	}
 }
@@ -1790,6 +1790,38 @@ func TestAskTakesOnlyANoticeForALimit(t *testing.T) {
 		Pacer = old
 		if err != nil || len(p.noted) != want || res.Limit != (want == 1) {
 			t.Errorf("%.30q: noted %d limit %v err %v, want %d", text, len(p.noted), res.Limit, err, want)
+		}
+	}
+}
+
+// Two of four real sends hung on 27 Dec 2026: the page took the text, showed an
+// active Send button and swallowed the click.
+func TestConfirmSentClicksAgainOnlyWhileTheMessageIsInTheBox(t *testing.T) {
+	fastCadence(t)
+	old := resendAfter
+	resendAfter = 20 * time.Millisecond
+	t.Cleanup(func() { resendAfter = old })
+	stuck := `{"composer":true,"stop":false,"assistants":0,"url":"https://chatgpt.com/","draft":"please look at this file"}`
+	empty := `{"composer":true,"stop":false,"assistants":0,"url":"https://chatgpt.com/","draft":""}`
+	running := `{"composer":true,"stop":true,"assistants":0,"url":"https://chatgpt.com/","draft":""}`
+	for _, tc := range []struct {
+		name, page string
+		starts     bool
+		clicks     int
+	}{{"swallowed", stuck, true, 1}, {"never takes", stuck, false, 3}, {"gone from the box", empty, false, 0}} {
+		site := testSite("RECORD", true, 45)
+		site.SendConfirmS = f64p(0.3)
+		samples := []string{}
+		for range 5 {
+			samples = append(samples, tc.page)
+		}
+		if tc.starts {
+			samples = append(samples, running)
+		}
+		tab := &fakeTab{samples: samples, sends: []string{`{"ok":true}`, `{"ok":true}`, `{"ok":true}`, `{"ok":true}`}}
+		err := (&Conversation{Tab: tab, Site: site}).confirmSent(context.Background(), "please look at this file")
+		if clicks := 4 - len(tab.sends); (err == nil) != tc.starts || clicks > 3 || (clicks == 0) != (tc.clicks == 0) || !tc.starts && clicks != tc.clicks {
+			t.Errorf("%s: err %v, %d clicks, want %d", tc.name, err, clicks, tc.clicks)
 		}
 	}
 }

@@ -46,6 +46,7 @@ var (
 	RecordAfter        = time.Duration(RecordAfterS * float64(time.Second))
 	RecordEvery        = time.Duration(RecordEveryS * float64(time.Second))
 	sendPollEvery      = 250 * time.Millisecond
+	resendAfter        = 2500 * time.Millisecond
 	composerPollEvery  = 500 * time.Millisecond
 	composerWakeExtend = 20 * time.Second
 	wakeSettleS        = 2.0
@@ -214,6 +215,7 @@ type Record struct {
 	Text       string
 	MessageID  string
 	Why        string
+	Refs       map[string]string // source mark -> address, for Present
 }
 
 // Result is one wait's outcome. Outcome is one of completed, cancelled,
@@ -259,10 +261,14 @@ type Conversation struct {
 
 	before int
 	url    string
+	refs   map[string]string
 }
 
 // BeforeCount is how many assistant containers existed at boot.
 func (c *Conversation) BeforeCount() int { return c.before }
+
+// Present is an answer as plain Markdown, with the sources of the last record.
+func (c *Conversation) Present(text string) string { return sites.Present(text, c.refs) }
 
 // URL is the page's current URL as last sampled.
 func (c *Conversation) URL() string { return c.url }
@@ -518,6 +524,13 @@ func (c *Conversation) RecordState(ctx context.Context) Record {
 	if s, ok := norm["why"].(string); ok {
 		out.Why = s
 	}
+	if m, ok := norm["refs"].(map[string]any); ok {
+		out.Refs = make(map[string]string, len(m))
+		for k, v := range m {
+			out.Refs[k], _ = v.(string)
+		}
+		c.refs = out.Refs
+	}
 	return out
 }
 
@@ -637,10 +650,14 @@ func (c *Conversation) Send(ctx context.Context, text string) error {
 			return err
 		}
 	}
-	return c.confirmSent(ctx)
+	return c.confirmSent(ctx, text)
 }
 
-func (c *Conversation) confirmSent(ctx context.Context) error {
+// confirmSent waits for the turn to start. A page still busy with itself can
+// swallow the click; as long as the whole message is still in the box nothing
+// was sent, so clicking again cannot send it twice.
+func (c *Conversation) confirmSent(ctx context.Context, text string) error {
+	clicks, lastClick := 0, time.Now()
 	deadline := time.Now().Add(time.Duration(c.tuned("send_confirm_s", SendConfirmS) * float64(time.Second)))
 	interval := sampleInterval(c)
 	tick := time.NewTicker(interval)
@@ -652,6 +669,13 @@ func (c *Conversation) confirmSent(ctx context.Context) error {
 		}
 		if c.running(s) {
 			return nil
+		}
+		if clicks < 3 && time.Since(lastClick) >= resendAfter && Landed(text, s.Draft, 0) {
+			clicks, lastClick = clicks+1, time.Now()
+			logf("the message is still in the box; clicking send again (%d)", clicks)
+			if _, err := c.Tab.Eval(ctx, c.js(c.Site.Send, nil)); err != nil {
+				return err
+			}
 		}
 		if time.Now().After(deadline) {
 			return turnErr("the message never left the page; no turn started")
@@ -708,7 +732,7 @@ func (c *Conversation) PressEnter(ctx context.Context) error {
 	if err := c.pressEnterKeys(ctx); err != nil {
 		return err
 	}
-	return c.confirmSent(ctx)
+	return c.confirmSent(ctx, "")
 }
 
 func (c *Conversation) tidy(ctx context.Context) {

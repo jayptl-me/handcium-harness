@@ -586,7 +586,7 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 	unread := ""
 
 	if result.Outcome == "max_steps" {
-		s.say(sessionID, fmt.Sprintf("_(stopped after %d tool rounds; here is where it got to)_\n\n%s", result.Steps, result.Text), messageID)
+		s.say(sessionID, fmt.Sprintf("_(stopped after %d tool rounds; here is where it got to)_\n\n%s", result.Steps, conv.Present(result.Text)), messageID)
 	} else if result.Outcome == "bridge_asleep" {
 		s.notice(sessionID, "The browser stopped answering",
 			"Open the browser on a chatgpt.com tab and check the extension is awake, then send the message again. The session and its tools were kept.", "warning")
@@ -613,13 +613,13 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		}
 		return
 	} else if result.Outcome == "asking" {
-		s.say(sessionID, result.Text, messageID)
+		s.say(sessionID, conv.Present(result.Text), messageID)
 	} else if result.Outcome != "completed" || strings.TrimSpace(result.Text) == "" {
 		note := fmt.Sprintf("\n\n_(no answer read: the page reported %s after %vs)_", result.Outcome, result.Seconds)
 		s.say(sessionID, note, messageID)
 		unread = strings.Trim(strings.TrimSpace(note), "_()")
 	} else {
-		s.say(sessionID, result.Text, messageID)
+		s.say(sessionID, conv.Present(result.Text), messageID)
 	}
 
 	if result.Limit {
