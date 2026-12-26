@@ -9,11 +9,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -38,6 +40,7 @@ const handciumModule = "github.com/jayptl-me/handcium"
 var (
 	osExecutable = os.Executable
 	osGetwd      = os.Getwd
+	lookPath     = exec.LookPath
 )
 
 func resolvedExecutable() (string, error) {
@@ -103,11 +106,52 @@ func walkUpHandciumRoot(start string) (string, bool) {
 	}
 }
 
+// handciumBinary is the main Handcium program this harness would start: the
+// one named by HANDCIUM_BIN, else `handcium` on PATH. ensureBridge starts the
+// bridge from the same place, and the bridge keeps its token beside it.
+func handciumBinary() (string, bool) {
+	bin := strings.TrimSpace(os.Getenv("HANDCIUM_BIN"))
+	if bin == "" {
+		found, err := lookPath("handcium")
+		if err != nil {
+			return "", false
+		}
+		bin = found
+	}
+	abs, err := filepath.Abs(bin)
+	if err != nil {
+		return "", false
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	if info, err := os.Stat(abs); err != nil || info.IsDir() {
+		return "", false
+	}
+	return abs, true
+}
+
+// tokenBesideHandcium finds the token of a Handcium installed next to its
+// binary, or in the verified checkout the binary was built in. It never walks
+// above either, so a stray token higher up is not picked.
+func tokenBesideHandcium() (string, bool) {
+	bin, ok := handciumBinary()
+	if !ok {
+		return "", false
+	}
+	dir := filepath.Dir(bin)
+	if root, ok := walkUpHandciumRoot(dir); ok {
+		return walkUpTokenWithin(dir, root)
+	}
+	return walkUpTokenWithin(dir, dir)
+}
+
 // defaultTokenPath mirrors bridge.DefaultTokenPath: env override
 // (HANDCIUM_TOKEN_FILE, then its legacy DIA_TOKEN_FILE, then
 // HANDCIUM_BRIDGE_TOKEN_PATH, then its legacy DIA_BRIDGE_TOKEN_PATH), then walk
-// up from the executable's directory, then walk up from cwd when inside a
-// verified Handcium checkout, else .bridge-token next to the executable.
+// up from the executable's directory, then beside the Handcium binary the
+// bridge is started from, then walk up from cwd when inside a verified Handcium
+// checkout, else .bridge-token next to the executable.
 func defaultTokenPath() string {
 	for _, suffix := range []string{"TOKEN_FILE", "BRIDGE_TOKEN_PATH"} {
 		if v := envcompat.Get(suffix); v != "" {
@@ -119,6 +163,9 @@ func defaultTokenPath() string {
 		if found, ok := walkUpToken(filepath.Dir(exe)); ok {
 			return found
 		}
+	}
+	if found, ok := tokenBesideHandcium(); ok {
+		return found
 	}
 	if cwd, err := osGetwd(); err == nil {
 		if root, ok := walkUpHandciumRoot(cwd); ok {
@@ -195,8 +242,31 @@ func Token() (string, error) {
 	if v := strings.TrimSpace(envcompat.Get("BRIDGE_TOKEN")); v != "" {
 		return v, nil
 	}
-	return bridgecommand.ReadTokenFile(TokenPath)
+	token, err := bridgecommand.ReadTokenFile(TokenPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		return token, err
+	}
+	// The bridge may have written its first token after this process started.
+	if found := defaultTokenPath(); found != TokenPath {
+		if late, lateErr := bridgecommand.ReadTokenFile(found); lateErr == nil {
+			return late, nil
+		}
+	}
+	return "", &TokenMissing{Path: TokenPath, Err: err}
 }
+
+// TokenMissing: no bridge token file was found, so nothing was sent.
+type TokenMissing struct {
+	Path string
+	Err  error
+}
+
+func (e *TokenMissing) Error() string {
+	return fmt.Sprintf("the browser bridge's key file was not found (looked last at %s). "+
+		"Start `handcium bridge serve` once, or set HANDCIUM_BIN to the handcium program or HANDCIUM_TOKEN_FILE to the key file", e.Path)
+}
+
+func (e *TokenMissing) Unwrap() error { return e.Err }
 
 // No proxies and no redirects, ever: a request to 127.0.0.1 carrying the token
 // must not go to a proxy or follow an HTTP redirect.

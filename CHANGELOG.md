@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A chat started from any project folder finds the browser bridge's key, and a missing key is explained in plain words.
 - Web access can be turned on for a set time and turns itself off.
 - A chat can be given the whole computer. Handcium's own access files stay blocked.
 - The browser bridge's token files are blocked the same way, wherever the checkout sits.

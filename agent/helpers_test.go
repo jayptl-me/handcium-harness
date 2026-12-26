@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jayptl-me/handcium-harness/sites"
+	"github.com/jayptl-me/handcium-harness/tabdriver"
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
@@ -621,8 +623,20 @@ func TestZeroCoverageHelpers(t *testing.T) {
 			t.Fatalf("recoveryNote nil = %q, want empty", got)
 		}
 		srv.StuckNote = func(id string) string { return " [recovered " + id + "]" }
-		if got := srv.recoveryNote("sess_r"); got != " [recovered sess_r]" {
+		if got := srv.recoveryNote("sess_r"); got != "\n\n[recovered sess_r]" {
 			t.Fatalf("recoveryNote = %q", got)
+		}
+	})
+
+	t.Run("a missing key file is told in plain words", func(t *testing.T) {
+		got := plain(fmt.Errorf("claim tab: %w", &tabdriver.TokenMissing{Path: "/x/.bridge-token", Err: os.ErrNotExist}))
+		for _, want := range []string{"/x/.bridge-token", "handcium bridge serve", "HANDCIUM_BIN"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("plain = %q, want it to name %q", got, want)
+			}
+		}
+		if strings.Contains(got, "PathError") || strings.Contains(got, "TokenMissing") {
+			t.Fatalf("plain = %q leaks a type name", got)
 		}
 	})
 

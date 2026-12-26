@@ -934,11 +934,15 @@ func TestTabMethods(t *testing.T) {
 func withTabdriverExecAndCwd(t *testing.T, exe, cwd string) {
 	t.Helper()
 	oldExe, oldCwd := osExecutable, osGetwd
+	oldLook := lookPath
+	t.Setenv("HANDCIUM_BIN", "")
+	lookPath = func(string) (string, error) { return "", os.ErrNotExist }
 	osExecutable = func() (string, error) { return exe, nil }
 	osGetwd = func() (string, error) { return cwd, nil }
 	t.Cleanup(func() {
 		osExecutable = oldExe
 		osGetwd = oldCwd
+		lookPath = oldLook
 	})
 }
 
@@ -1196,4 +1200,104 @@ func realTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// The harness and Handcium live in sister folders, and an editor starts the
+// harness in the project it has open. The token must be found from there.
+func TestTokenFoundBesideTheHandciumBinary(t *testing.T) {
+	for _, k := range []string{"HANDCIUM_BRIDGE_TOKEN", "DIA_BRIDGE_TOKEN", "HANDCIUM_TOKEN_FILE",
+		"DIA_TOKEN_FILE", "HANDCIUM_BRIDGE_TOKEN_PATH", "DIA_BRIDGE_TOKEN_PATH"} {
+		t.Setenv(k, "")
+	}
+	write := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// sisters lays out both projects and leaves the process in a third folder.
+	sisters := func(t *testing.T) (handcium, bin string) {
+		root := realTempDir(t)
+		handcium = filepath.Join(root, "handcium")
+		bin = filepath.Join(handcium, "bin", "handcium")
+		write(bin, "x", 0o755)
+		write(filepath.Join(handcium, "go.mod"), "module github.com/jayptl-me/handcium\n", 0o644)
+		harness := filepath.Join(root, "handcium-harness", "bin", "handcium-harness")
+		write(harness, "x", 0o755)
+		withTabdriverExecAndCwd(t, harness, realTempDir(t))
+		old := TokenPath
+		TokenPath = defaultTokenPath()
+		t.Cleanup(func() { TokenPath = old })
+		return handcium, bin
+	}
+
+	t.Run("named by HANDCIUM_BIN", func(t *testing.T) {
+		handcium, bin := sisters(t)
+		tok := filepath.Join(handcium, ".bridge-token")
+		write(tok, "sister\n", 0o600)
+		t.Setenv("HANDCIUM_BIN", bin)
+		if got := defaultTokenPath(); got != tok {
+			t.Fatalf("defaultTokenPath() = %q, want %q", got, tok)
+		}
+	})
+
+	t.Run("found on PATH", func(t *testing.T) {
+		handcium, bin := sisters(t)
+		tok := filepath.Join(handcium, ".bridge-token")
+		write(tok, "sister\n", 0o600)
+		lookPath = func(string) (string, error) { return bin, nil }
+		if got := defaultTokenPath(); got != tok {
+			t.Fatalf("defaultTokenPath() = %q, want %q", got, tok)
+		}
+	})
+
+	t.Run("written after the harness started", func(t *testing.T) {
+		handcium, bin := sisters(t)
+		t.Setenv("HANDCIUM_BIN", bin)
+		if _, err := Token(); err == nil {
+			t.Fatal("Token() found a token before one was written")
+		}
+		write(filepath.Join(handcium, ".bridge-token"), "late\n", 0o600)
+		if got, err := Token(); err != nil || got != "late" {
+			t.Fatalf("Token() = %q, %v; want the late token", got, err)
+		}
+	})
+
+	t.Run("a stray token above the program is not taken", func(t *testing.T) {
+		for _, checkout := range []bool{true, false} {
+			handcium, bin := sisters(t)
+			if !checkout {
+				if err := os.Remove(filepath.Join(handcium, "go.mod")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stray := filepath.Join(realTempDir(t), ".bridge-token")
+			write(stray, "stray\n", 0o600)
+			moved := filepath.Join(filepath.Dir(stray), "deep")
+			if err := os.Rename(handcium, moved); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HANDCIUM_BIN", filepath.Join(moved, "bin", filepath.Base(bin)))
+			if got := defaultTokenPath(); got == stray {
+				t.Fatalf("checkout=%v: took the stray token %q", checkout, got)
+			}
+		}
+	})
+
+	t.Run("nothing found says where and what to do", func(t *testing.T) {
+		sisters(t)
+		_, err := Token()
+		var missing *TokenMissing
+		if !errors.As(err, &missing) || !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Token() error = %v, want TokenMissing", err)
+		}
+		for _, want := range []string{TokenPath, "handcium bridge serve", "HANDCIUM_BIN"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q does not name %q", err, want)
+			}
+		}
+	})
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/jayptl-me/handcium-harness/hands"
 	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/loop"
+	"github.com/jayptl-me/handcium-harness/tabdriver"
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
@@ -51,6 +52,10 @@ func plain(err error) string {
 	}
 	if strings.Contains(text, "Connection refused") || strings.Contains(text, "urlopen error") {
 		return "the browser bridge is not answering. Open the browser, check the Handcium extension is loaded, and that nothing else took port 9777."
+	}
+	var missing *tabdriver.TokenMissing
+	if errors.As(err, &missing) {
+		return missing.Error()
 	}
 	var te *turn.TurnError
 	if errors.As(err, &te) {
@@ -114,7 +119,11 @@ func (s *Server) recoveryNote(sessionID string) string {
 	if s.StuckNote == nil {
 		return ""
 	}
-	return s.StuckNote(sessionID)
+	note := strings.TrimSpace(s.StuckNote(sessionID))
+	if note == "" {
+		return ""
+	}
+	return "\n\n" + note
 }
 
 // ---- conversations ----------------------------------------------------------
