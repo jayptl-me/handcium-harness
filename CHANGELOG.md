@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A turn is not given up while the page shows it is still working, such as during a long web search.
 - Clients that speak protocol 2 (T3 Code) see a turn end. Before, every job stayed "running" for ever, and a failed one never showed as failed.
 - A closed thread deletes the web chats it opened; one nobody touched for a day is cleaned up later. `HANDCIUM_KEEP_CHATS=1` keeps them.
 - The answer arrives once. What the page shows on the way is sent as thinking.

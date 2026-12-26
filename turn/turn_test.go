@@ -829,7 +829,7 @@ func TestWaitHardSettleIgnoresStaleUnfinishedRecord(t *testing.T) {
 	fastCadence(t)
 	RecordAfter = 5 * time.Second // ensure we hit settle_hard_s directly
 	tab := &fakeTab{
-		samples: []string{`{"composer":true,"stop":true,"assistants":2,"url":"https://chatgpt.com/c/abc12345","text":"Fresh page answer"}`},
+		samples: []string{`{"composer":true,"stop":false,"assistants":2,"url":"https://chatgpt.com/c/abc12345","text":"Fresh page answer"}`},
 		records: []string{`{"ok":true,"status":"active","text":"stale partial","messageId":"m1"}`},
 	}
 	conv := &Conversation{Tab: tab, Site: testSite("RECORD", true, 0.04)}
@@ -849,7 +849,7 @@ func TestWaitHardSettleReturnsFreshCompletedRecord(t *testing.T) {
 	fastCadence(t)
 	RecordAfter = 5 * time.Second // ensure we hit settle_hard_s directly
 	tab := &fakeTab{
-		samples: []string{`{"composer":true,"stop":true,"assistants":2,"url":"https://chatgpt.com/c/abc12345","text":"Page text"}`},
+		samples: []string{`{"composer":true,"stop":false,"assistants":2,"url":"https://chatgpt.com/c/abc12345","text":"Page text"}`},
 		records: []string{`{"ok":true,"status":"done","text":"Exact server record","messageId":"m2"}`},
 	}
 	var lastProgress string
@@ -879,7 +879,7 @@ func TestWaitHardSettleFreshUnfinishedStalledAndUnstated(t *testing.T) {
 
 	// StatesCompletion=true -> stalled
 	tab1 := &fakeTab{
-		samples: []string{`{"composer":true,"stop":true,"assistants":2,"url":"https://chatgpt.com/c/abc12345","text":"Page text"}`},
+		samples: []string{`{"composer":true,"stop":false,"assistants":2,"url":"https://chatgpt.com/c/abc12345","text":"Page text"}`},
 		records: []string{`{"ok":true,"status":"active","text":"  still generating  ","messageId":"m2"}`},
 	}
 	conv1 := &Conversation{Tab: tab1, Site: testSite("RECORD", true, 0.04)}
@@ -1730,5 +1730,31 @@ func TestOpenRefusesAnExistingChat(t *testing.T) {
 	}
 	if !tab.closed || len(tab.types) != 0 {
 		t.Fatalf("closed=%v typed=%v, want the tab released and nothing typed", tab.closed, tab.types)
+	}
+}
+
+// Claude writes a sentence, then searches the web for a minute without a word.
+// The hard settle must not end a turn whose page still shows it is working.
+func TestWaitStaysWhileThePageIsStillWorking(t *testing.T) {
+	fastCadence(t)
+	RecordAfter = 5 * time.Second
+	for _, tc := range []struct{ working, want string }{
+		{`"stop":true`, "completed"}, {`"streaming":true`, "completed"}, {`"stop":false`, "stalled"},
+	} {
+		busy := `{"composer":true,` + tc.working + `,"assistants":1,"url":"https://chatgpt.com/c/abc12345","text":"I will look it up."}`
+		samples := []string{}
+		for range 30 { // about 0.3 s of silence, far past the hard settle of 0.04 s
+			samples = append(samples, busy)
+		}
+		samples = append(samples, `{"composer":true,"assistants":1,"url":"https://chatgpt.com/c/abc12345","text":"I will look it up. Found."}`)
+		tab := &fakeTab{samples: samples, records: []string{`{"ok":true,"status":"active","text":"I will look it up.","messageId":"m2"}`}}
+		site := testSite("RECORD", true, 0.04)
+		done := site.DoneFunc
+		site.DoneFunc = func(rec map[string]any) bool { return done(rec) || tab.lastS == samples[30] }
+		conv := &Conversation{Tab: tab, Site: site}
+		res, err := conv.Wait(context.Background(), WaitOptions{LimitS: 5, Base: Record{OK: true, Text: "old", MessageID: "m1"}})
+		if err != nil || res.Outcome != tc.want {
+			t.Fatalf("%s: outcome %q err %v, want %q", tc.working, res.Outcome, err, tc.want)
+		}
 	}
 }

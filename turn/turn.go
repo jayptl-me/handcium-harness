@@ -890,7 +890,13 @@ func (c *Conversation) Wait(ctx context.Context, opts WaitOptions) (Result, erro
 						Source: "record", MessageID: msg.MessageID, Done: false})
 				}
 			}
-			if stableFor >= time.Duration(c.tuned("settle_hard_s", SettleHardS)*float64(time.Second)) {
+			// A page that shows it is still working (a web search between two
+			// paragraphs) is quiet, not finished: it gets the long patience.
+			patience := c.tuned("settle_hard_s", SettleHardS)
+			if c.Site.StatesCompletion && (s.Stop || s.Streaming) {
+				patience = max(patience, c.tuned("freeze_s", FreezeS))
+			}
+			if stableFor >= time.Duration(patience*float64(time.Second)) {
 				msg := c.RecordState(ctx)
 				if freshRecord(msg, base) && msg.Done && strings.TrimSpace(msg.Text) != "" {
 					if progress != nil {
