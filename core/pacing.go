@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -141,6 +142,7 @@ func Record(kind, site string) map[string]any {
 		entry["site"] = site
 	}
 	if data, err := json.Marshal(entry); err == nil {
+		_ = os.MkdirAll(filepath.Dir(PacingLogPath), 0o700)
 		if fh, err := os.OpenFile(PacingLogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			_, _ = fh.Write(append(data, '\n'))
 			_ = fh.Close()

@@ -1654,6 +1654,11 @@ func TestReceiptDirVariants(t *testing.T) {
 		t.Fatalf("ReceiptDir bare = %q, want receipts", got)
 	}
 	t.Setenv("HANDCIUM_STATE_PATH", "")
+	StateFile = "/opt/handcium/bin/state.json"
+	if got := ReceiptDir(); got != filepath.Join("/opt/handcium/bin", "receipts") {
+		t.Fatalf("ReceiptDir beside the real state file: got %q", got)
+	}
+	StateFile = ""
 	if got := ReceiptDir(); got != "receipts" {
 		t.Fatalf("ReceiptDir empty = %q, want receipts", got)
 	}

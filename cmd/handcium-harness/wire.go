@@ -376,6 +376,7 @@ func statePathOf() string {
 func runAgent(ctx context.Context) error {
 	srv := agent.NewServer(os.Stdout)
 	srv.StatePath = statePathOf()
+	turn.StateFile = srv.StatePath
 	var rodBrowser *browserdriver.Rod
 	if driverMode() == "rod" {
 		rodBrowser = browserdriver.NewRod(rodProfileDir())

@@ -19,6 +19,10 @@ import (
 // ReceiptMaxAgeS drops receipts older than this on read.
 const ReceiptMaxAgeS = 6 * 3600.0
 
+// StateFile is the state.json this process really uses, set by the program.
+// Without it receipts would land in whatever folder is open.
+var StateFile string
+
 // ReceiptDir is where receipts live. Default: "receipts" beside state.json
 // (HANDCIUM_STATE_PATH's directory), as Python kept them beside turn.py.
 func ReceiptDir() string {
@@ -26,6 +30,9 @@ func ReceiptDir() string {
 		return d
 	}
 	state := os.Getenv("HANDCIUM_STATE_PATH")
+	if state == "" {
+		state = StateFile
+	}
 	if state == "" {
 		state = "state.json"
 	}
