@@ -63,7 +63,9 @@ const chatgptRecordRaw = `(async () => {
   }
   if (!said.length) return JSON.stringify({ok: false, why: 'no assistant text yet'});
   const last = said[said.length - 1].msg;
-  const best = {id: last.id, text: said.map(s => s.text).join('\n\n'), status: last.status || null,
+  // A later message can repeat the end of an earlier one word for word.
+  const text = said.reduce((all, s) => all.includes(s.text.trim()) ? all : (all ? all + '\n\n' : '') + s.text, '');
+  const best = {id: last.id, text: text, status: last.status || null,
                 endTurn: last.end_turn === undefined ? null : last.end_turn};
   // A finished message is not a finished turn while the page can still be stopped.
   const busy = [...document.querySelectorAll('button')].some(b =>

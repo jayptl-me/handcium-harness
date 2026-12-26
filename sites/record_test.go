@@ -19,12 +19,12 @@ const m = (role, text, more = {}) => ({author: {role}, recipient: 'all', status:
   content: {content_type: 'text', parts: [text]}, ...more});
 const list = [m('user', 'old question'), m('assistant', 'old answer', {channel: 'final', end_turn: true}), m('user', 'question'),
   m('assistant', '', {recipient: 'web.run'}), m('assistant', 'I will search.', {channel: 'commentary'}),
-  m('assistant', 'Main part', {channel: 'final', end_turn: true}), m('assistant', 'Correction', {channel: 'final', end_turn: true, id: 'last'})];
+  m('assistant', 'Main part', {channel: 'final', end_turn: true}), m('assistant', 'part', {channel: 'final', end_turn: true}), m('assistant', 'Correction', {channel: 'final', end_turn: true, id: 'last'})];
 const mapping = {}; list.forEach((x, i) => mapping['n' + i] = {message: x, parent: i ? 'n' + (i - 1) : null});
 mapping.other = {message: m('assistant', 'another branch', {channel: 'final', create_time: 9e9}), parent: 'n2'};
 globalThis.location = {pathname: '/c/12345678'};
 globalThis.document = {querySelectorAll: () => BUSY ? [{getAttribute: () => 'Stop', getBoundingClientRect: () => ({width: 30})}] : []};
-globalThis.fetch = async (url) => ({ok: true, json: async () => url.includes('session') ? {accessToken: 't'} : {current_node: 'n6', mapping}});
+globalThis.fetch = async (url) => ({ok: true, json: async () => url.includes('session') ? {accessToken: 't'} : {current_node: 'n7', mapping}});
 (SCRIPT).then(console.log);`
 	for _, busy := range []string{"false", "true"} {
 		js := strings.NewReplacer("BUSY", busy, "SCRIPT", ChatGPTRecord).Replace(page)
