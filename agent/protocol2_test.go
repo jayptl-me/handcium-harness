@@ -82,7 +82,10 @@ func TestProtocol2ReportsAFailedTurnAsFailed(t *testing.T) {
 	for name, run := range map[string]func(loop.Options) (loop.Result, error){
 		"error":     func(loop.Options) (loop.Result, error) { return loop.Result{}, errors.New("key file missing") },
 		"no answer": func(loop.Options) (loop.Result, error) { return loop.Result{Outcome: "stalled"}, nil },
-		"asleep":    func(loop.Options) (loop.Result, error) { return loop.Result{Outcome: "bridge_asleep"}, nil },
+		"limit": func(loop.Options) (loop.Result, error) {
+			return loop.Result{Outcome: "completed", Text: "You have hit your limit. Resets at 5:40 AM.", Limit: true}, nil
+		},
+		"asleep": func(loop.Options) (loop.Result, error) { return loop.Result{Outcome: "bridge_asleep"}, nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, updates := turnV2(t, run)
@@ -109,7 +112,7 @@ func TestFinishedThreadsLeaveNoChatBehind(t *testing.T) {
 	}
 	own := func(id, profile string) map[string]any {
 		return map[string]any{"site": "claude", "tabId": 7.0, "touchedAt": nowUnix(), "madeChats": []any{
-			map[string]any{"id": id, "site": "claude", "profile": profile, "openedAt": nowUnix()}}}
+			map[string]any{"id": id, "site": "claude", "profile": profile, "sent": "our first words", "openedAt": nowUnix()}}}
 	}
 
 	t.Run("closed", func(t *testing.T) {
@@ -118,6 +121,8 @@ func TestFinishedThreadsLeaveNoChatBehind(t *testing.T) {
 			t.Setenv("HANDCIUM_KEEP_CHATS", keep)
 			srv.stateUpdate("s", own("aaaa1111", ""), nil)
 			srv.HandleLine(`{"jsonrpc":"2.0","id":9,"method":"session/close","params":{"sessionId":"s"}}`)
+			for end := time.Now().Add(3 * time.Second); entryOf(srv.loadState(), "s") != nil && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			}
 			if (len(*deleted) == 1) != (keep == "") {
 				t.Fatalf("keep=%q: deleted %v", keep, *deleted)
 			}

@@ -282,7 +282,7 @@ func compactTestSite() *sites.Site {
 		ConvPattern: `/c/([0-9a-f-]{8,})`, Composer: "COMP",
 		Sample: "SAMPLE", Type: "TYPE", Send: "SEND", Clear: "CLEAR",
 		Record: "RECORD", RecordKind: "rest", StatesCompletion: true,
-		SampleS: &sampleS, SettleS: &settleS, SettleHardS: &settleHardS,
+		SampleS: &sampleS, SettleS: &settleS, SettleHardS: &settleHardS, FreezeS: &settleHardS,
 		DoneFunc: func(rec map[string]any) bool { return rec["status"] == "done" },
 	}
 }

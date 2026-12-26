@@ -72,11 +72,19 @@ var ChatGPTRecord = strings.Replace(chatgptRecordRaw, "%s", chatgptToken, 1)
 
 const chatgptDelete = `(async () => {
   %s
-  const url = '/backend-api/conversation/' + __CHAT__;
+  const url = '/backend-api/conversation/' + encodeURIComponent(__CHAT__);
   const r = await fetch(url, {headers: h});
   if (r.status === 404) return JSON.stringify({ok: true});
   if (!r.ok) return JSON.stringify({ok: false, why: 'record ' + r.status});
-  const made = (await r.json()).create_time;
+  const j = await r.json();
+  const bare = (s) => (s || '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const first = Object.values(j.mapping || {}).map(n => n.message)
+    .filter(m => m && m.author && m.author.role === 'user')
+    .sort((a, b) => (a.create_time || 0) - (b.create_time || 0))[0];
+  const said = first ? ((first.content || {}).parts || []).filter(p => typeof p === 'string').join(' ') : '';
+  if (!bare(__SENT__) || !bare(said).startsWith(bare(__SENT__)))
+    return JSON.stringify({ok: false, why: 'that chat does not begin with our message'});
+  const made = j.create_time;
   const at = typeof made === 'number' ? made : Date.parse(made) / 1000;
   if (!(at >= __AFTER__)) return JSON.stringify({ok: false, why: 'that chat is older than this session'});
   const d = await fetch(url, {method: 'PATCH', headers: h, body: JSON.stringify({is_visible: false})});

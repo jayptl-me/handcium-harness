@@ -19,10 +19,14 @@ import (
 	"github.com/jayptl-me/handcium-harness/turn"
 )
 
-// T3 wraps every user message in <user_request>…</user_request> carrying
+// T3 wraps every user message in <user_request>â¦</user_request> carrying
 // thousands of tokens of orchestration ChatGPT can neither use nor see.
 // Only the request goes.
 var requestTag = regexp.MustCompile(`(?s)<user_request>\s*(.*?)\s*</user_request>`)
+
+// limitNotice is an account's own notice as the whole reply, not an answer
+// that talks about limits.
+var limitNotice = regexp.MustCompile(`(?is)^\W*you(?:'ve|’ve| have) (?:hit|reached) (?:your|the) .{0,60}limit.{0,200}$`)
 
 func unwrap(raw string) string {
 	if m := requestTag.FindStringSubmatch(raw); m != nil {
@@ -289,6 +293,30 @@ func (s *Server) compact(ctx context.Context, sessionID string, conv *turn.Conve
 // that was never closed would otherwise leave them in the side list for good.
 const staleChat = 24 * time.Hour
 
+func stale(entry map[string]any) bool {
+	at := floatField(entry, "touchedAt")
+	return at > 0 && nowUnix()-at >= staleChat.Seconds()
+}
+
+// forgetChat takes one deleted chat off a session's list, and only that one.
+func (s *Server) forgetChat(sessionID, chatID string) {
+	s.mutateState(func(state map[string]any) {
+		sessions := sessionsOf(state)
+		e, _ := sessions[sessionID].(map[string]any)
+		made, _ := e["madeChats"].([]any)
+		left := []any{}
+		for _, m := range made {
+			if chat, _ := m.(map[string]any); strField(chat, "id") != chatID {
+				left = append(left, m)
+			}
+		}
+		if e != nil {
+			e["madeChats"] = left
+			sessions[sessionID], state["sessions"] = e, sessions
+		}
+	})
+}
+
 func keepChats() bool { return strings.TrimSpace(os.Getenv("HANDCIUM_KEEP_CHATS")) == "1" }
 
 // sweepStaleChats deletes chats of sessions nobody touched for a day, through
@@ -302,33 +330,34 @@ func (s *Server) sweepStaleChats(ctx context.Context, sessionID string, conv *tu
 	for id, v := range sessionsOf(s.loadState()) {
 		e, _ := v.(map[string]any)
 		made, _ := e["madeChats"].([]any)
-		if id == sessionID || len(made) == 0 || nowUnix()-floatField(e, "touchedAt") < staleChat.Seconds() {
+		if id == sessionID || len(made) == 0 || !stale(e) {
 			continue
 		}
-		left := []any{}
 		for _, m := range made {
 			chat, _ := m.(map[string]any)
+			// Asked again each time: another process may have woken the session.
 			if strField(chat, "site") != conv.Site.ID || strField(chat, "profile") != profile ||
-				conv.DeleteChat(ctx, strField(chat, "id"), chatOpened(chat)) != nil {
-				left = append(left, m)
+				!stale(entryOf(s.loadState(), id)) || conv.DeleteChat(ctx, strField(chat, "id"), strField(chat, "sent"), chatOpened(chat)) != nil {
+				continue
 			}
-		}
-		if len(left) < len(made) {
-			s.logf("deleted %d web chat(s) of the finished session %s", len(made)-len(left), id)
-			s.stateUpdate(id, map[string]any{"madeChats": left}, nil)
+			s.logf("deleted a web chat of the finished session %s", id)
+			s.forgetChat(id, strField(chat, "id"))
 		}
 	}
 }
 
 // chatOpened allows a minute of slack: the site's clock is not ours.
 func chatOpened(chat map[string]any) time.Time {
+	if floatField(chat, "openedAt") <= 0 {
+		return time.Time{} // DeleteChat refuses it
+	}
 	return time.Unix(int64(floatField(chat, "openedAt")), 0).Add(-time.Minute)
 }
 
 // rememberChat records a chat this session itself opened. Only those may be
 // deleted later; a chat that was joined is somebody else's.
 func (s *Server) rememberChat(sessionID string, conv *turn.Conversation) {
-	if conv == nil || conv.OpenedAt.IsZero() {
+	if conv == nil || conv.OpenedAt.IsZero() || conv.FirstSent == "" {
 		return
 	}
 	url := conv.URL()
@@ -343,7 +372,7 @@ func (s *Server) rememberChat(sessionID string, conv *turn.Conversation) {
 		sessions := sessionsOf(state)
 		e, _ := sessions[sessionID].(map[string]any)
 		if e == nil {
-			e = map[string]any{}
+			return // the thread was closed meanwhile
 		}
 		made, _ := e["madeChats"].([]any)
 		for _, m := range made {
@@ -352,7 +381,7 @@ func (s *Server) rememberChat(sessionID string, conv *turn.Conversation) {
 			}
 		}
 		e["madeChats"] = append(made, map[string]any{
-			"id": id, "site": conv.Site.ID, "openedAt": float64(conv.OpenedAt.Unix()),
+			"id": id, "site": conv.Site.ID, "sent": conv.FirstSent, "openedAt": float64(conv.OpenedAt.Unix()),
 			"profile": envcompat.Get("TARGET_PROFILE")})
 		sessions[sessionID] = e
 		state["sessions"] = sessions
@@ -374,23 +403,25 @@ func (s *Server) deleteOwnChats(ctx context.Context, sessionID string) string {
 	if err != nil {
 		return "nothing was deleted: " + plain(err)
 	}
-	left, why := []any{}, ""
+	left, why := 0, ""
 	for _, m := range made {
 		chat, _ := m.(map[string]any)
-		err := errors.New("it is on another site")
-		if strField(chat, "site") == conv.Site.ID {
-			err = conv.DeleteChat(ctx, strField(chat, "id"), chatOpened(chat))
+		err := errors.New("it is on another site or in another account")
+		if strField(chat, "site") == conv.Site.ID && strField(chat, "profile") == envcompat.Get("TARGET_PROFILE") {
+			err = conv.DeleteChat(ctx, strField(chat, "id"), strField(chat, "sent"), chatOpened(chat))
 		}
 		if err != nil {
-			left, why = append(left, m), err.Error()
+			left, why = left+1, err.Error()
+			continue
 		}
+		s.forgetChat(sessionID, strField(chat, "id"))
 	}
-	gone := len(made) - len(left)
+	gone := len(made) - left
 	if gone > 0 {
 		conv.Close(ctx)
-		s.stateUpdate(sessionID, map[string]any{"madeChats": left}, []string{"tabId", "spoke", "protocol"})
+		s.stateUpdate(sessionID, nil, []string{"tabId", "spoke", "protocol"})
 	}
-	if len(left) > 0 {
+	if left > 0 {
 		return fmt.Sprintf("deleted %d of %d web chats; the rest stayed: %s", gone, len(made), why)
 	}
 	return fmt.Sprintf("deleted from the account: %d web chat(s) this session opened", gone)
@@ -596,6 +627,9 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 	}
 
 	if result.Limit {
+		if limitNotice.MatchString(result.Text) {
+			unread = "the account reached its limit: " + strings.TrimSpace(result.Text)
+		}
 		s.say(sessionID, "\n\n_(the account said it is throttled, so no further messages go out until the cooldown ends)_", messageID)
 	}
 	if s.PacingWarn != nil {

@@ -1001,6 +1001,9 @@ func TestCloseSessionAndForgetSession(t *testing.T) {
 		"params": map[string]any{"sessionId": sessID},
 	})
 	srv.HandleLine(string(closeLine))
+	// A close that cancels a turn finishes beside the read loop; its reply is the sign.
+	for end := time.Now().Add(3 * time.Second); findID(decodeLines(t, buf), 77) == nil && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
 
 	if !canceled {
 		t.Fatal("expected closeSession to cancel active turn")

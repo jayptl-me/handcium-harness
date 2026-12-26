@@ -252,6 +252,9 @@ type Conversation struct {
 	ChatID   string
 	// OpenedAt is when Open made this chat; zero for a chat joined later.
 	OpenedAt time.Time
+	// FirstSent is how the first message of a chat we opened begins: the proof,
+	// when it is to be deleted, that the chat is ours.
+	FirstSent string
 
 	before int
 	url    string
@@ -517,6 +520,8 @@ func (c *Conversation) RecordState(ctx context.Context) Record {
 	return out
 }
 
+var errNotNew = errors.New("the site opened an existing chat instead of a new one; nothing was typed")
+
 func (c *Conversation) awaitComposer(ctx context.Context, limitS float64) error {
 	deadline := time.Now().Add(time.Duration(limitS * float64(time.Second)))
 	wakes := 2
@@ -528,6 +533,10 @@ func (c *Conversation) awaitComposer(ctx context.Context, limitS float64) error 
 			return false, err
 		}
 		if s.Composer {
+			// Before anything is cleared: a draft in an existing chat is a person's.
+			if !c.OpenedAt.IsZero() && c.Site.ConversationIn(s.URL) != "" {
+				return false, errNotNew
+			}
 			if c.Site.Clear != "" {
 				_, _ = c.Tab.Eval(ctx, c.js(c.Site.Clear, nil))
 			}
@@ -541,7 +550,7 @@ func (c *Conversation) awaitComposer(ctx context.Context, limitS float64) error 
 			return nil
 		}
 		if err != nil {
-			if errors.Is(err, ErrBridgeUnavailable) || errors.Is(err, ErrTabClosed) {
+			if errors.Is(err, ErrBridgeUnavailable) || errors.Is(err, ErrTabClosed) || errors.Is(err, errNotNew) {
 				return err
 			}
 			if isFrozen(err) {
@@ -1049,6 +1058,9 @@ func (c *Conversation) Ask(ctx context.Context, text string, limitS float64, pro
 	if err := c.Send(ctx, text); err != nil {
 		return Result{}, err
 	}
+	if !c.OpenedAt.IsZero() && c.FirstSent == "" {
+		c.FirstSent = sysutil.TruncateRunes(Flat(text), 160)
+	}
 	if s, err := c.Settled(ctx); err == nil && s.URL != "" {
 		c.url = s.URL
 	}
@@ -1119,14 +1131,23 @@ func (c *Conversation) Stop(ctx context.Context) bool {
 	return o.OK
 }
 
+// jsString is s as a JavaScript string literal.
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 // DeleteChat removes one chat from the account, refusing any made before
-// after. The page answers for the result; nothing is assumed deleted.
-func (c *Conversation) DeleteChat(ctx context.Context, id string, after time.Time) error {
+// after or not beginning with sent. The page answers for the result; nothing is assumed deleted.
+func (c *Conversation) DeleteChat(ctx context.Context, id, sent string, after time.Time) error {
+	if after.Unix() <= 0 || strings.TrimSpace(sent) == "" {
+		return turnErr("there is no proof that this chat is ours")
+	}
 	if c.Site.Delete == "" {
 		return turnErr("deleting a chat is not supported on %s", c.Site.Host())
 	}
 	raw, err := c.Tab.Eval(ctx, c.js(c.Site.Delete, map[string]string{
-		"chat": strconv.Quote(id), "after": strconv.FormatInt(after.Unix(), 10),
+		"chat": strconv.Quote(id), "sent": jsString(sent), "after": strconv.FormatInt(after.Unix(), 10),
 	}))
 	if err != nil {
 		return err

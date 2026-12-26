@@ -4,7 +4,7 @@ import "strings"
 
 var ClaudeSample = buildSampleScript(sampleSpec{
 	asstSelector: `[data-testid="assistant-message"], .font-claude-response`,
-	titleRegex:   `/\s*[-–]\s*Claude\s*$/`,
+	titleRegex:   `/\s*[-â]\s*Claude\s*$/`,
 	stopExpr:     anyLabel("stop response", "stop"),
 	sendExpr:     anyLabel("send message", "send"),
 	extraFields:  `    streaming: !!document.querySelector('[data-is-streaming="true"]'),`,
@@ -96,12 +96,18 @@ const claudeRecord = `(async () => {
 const claudeDelete = `(async () => {
   const hit = (document.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith('lastActiveOrg='));
   if (!hit) return JSON.stringify({ok: false, why: 'no organization'});
-  const url = '/api/organizations/' + decodeURIComponent(hit.slice(14)) + '/chat_conversations/' + __CHAT__;
+  const url = '/api/organizations/' + decodeURIComponent(hit.slice(14)) + '/chat_conversations/' + encodeURIComponent(__CHAT__);
   const opt = {credentials: 'include', headers: {accept: 'application/json'}};
-  const r = await fetch(url, opt);
+  const r = await fetch(url + '?tree=true&rendering_mode=messages', opt);
   if (r.status === 404) return JSON.stringify({ok: true});
   if (!r.ok) return JSON.stringify({ok: false, why: 'record ' + r.status});
-  const at = Date.parse((await r.json()).created_at) / 1000;
+  const j = await r.json();
+  const bare = (s) => (s || '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const first = (j.chat_messages || []).filter(m => m.sender === 'human').sort((a, b) => (a.index || 0) - (b.index || 0))[0];
+  const said = first ? ((first.content || []).filter(b => b && b.type === 'text').map(b => b.text).join(' ') || first.text) : '';
+  if (!bare(__SENT__) || !bare(said).startsWith(bare(__SENT__)))
+    return JSON.stringify({ok: false, why: 'that chat does not begin with our message'});
+  const at = Date.parse(j.created_at) / 1000;
   if (!(at >= __AFTER__)) return JSON.stringify({ok: false, why: 'that chat is older than this session'});
   const d = await fetch(url, {...opt, method: 'DELETE'});
   return JSON.stringify(d.ok ? {ok: true} : {ok: false, why: 'delete ' + d.status});
@@ -126,9 +132,10 @@ var Claude = &Site{
 	ID:                "claude",
 	Home:              "https://claude.ai/new",
 	ConvPattern:       `/chat/([0-9a-f-]{8,})`,
-	TitleStripPattern: `\s*[-–]\s*Claude\s*$`,
+	TitleStripPattern: `\s*[-â]\s*Claude\s*$`,
 	LimitPatterns: []string{
 		`you(?:'ve| have) reached .{0,40}limit`,
+		`you(?:'ve|’ve| have) hit .{0,40}limit`,
 		`message limit`,
 		`usage limit`,
 		`try again (in|at) `,

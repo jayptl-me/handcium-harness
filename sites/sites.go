@@ -32,8 +32,9 @@ type Site struct {
 	Clear             string
 	Record            string
 	RecordKind        string
-	// Delete removes chat __CHAT__ unless it was made before __AFTER__ (unix
-	// seconds); "" = this site has no way to.
+	// Delete removes chat __CHAT__, but only if its first message begins with
+	// __SENT__ and it was made after __AFTER__ (unix seconds). Anything else
+	// is a person's chat. "" = this site has no way to.
 	Delete           string
 	StatesCompletion bool
 	// nil means "use the turn algorithm's measured default".

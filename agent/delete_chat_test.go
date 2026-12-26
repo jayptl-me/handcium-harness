@@ -49,7 +49,7 @@ func TestDeleteOwnChatsTouchesOnlyChatsThisSessionOpened(t *testing.T) {
 		return srv, deleted
 	}
 	chat := func(id string, opened time.Time) *turn.Conversation {
-		return &turn.Conversation{Site: sites.Claude, OpenedAt: opened,
+		return &turn.Conversation{Site: sites.Claude, OpenedAt: opened, FirstSent: "our first words",
 			Tab: &fakeDriverTab{id: 7, url: "https://claude.ai/chat/" + id}}
 	}
 
@@ -83,6 +83,7 @@ func TestDeleteOwnChatsTouchesOnlyChatsThisSessionOpened(t *testing.T) {
 
 	t.Run("another session's chats are out of reach", func(t *testing.T) {
 		srv, deleted := setup(t, "")
+		srv.stateUpdate("other", map[string]any{"site": "claude"}, nil)
 		srv.rememberChat("other", chat("aaaa1111", time.Now()))
 		if got := srv.deleteOwnChats(context.Background(), "s"); len(*deleted) != 0 || !strings.Contains(got, "no web chat") {
 			t.Fatalf("deleted %v, said %q", *deleted, got)

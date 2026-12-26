@@ -693,9 +693,26 @@ func (s *Server) closeSession(rid json.RawMessage, params map[string]any) {
 	if cancel != nil {
 		cancel()
 	}
-	// The thread is done, so its web chats leave the account's side list too.
 	made, _ := entryOf(s.loadState(), sessionID)["madeChats"].([]any)
-	if len(made) > 0 && !keepChats() {
+	if cancel == nil && (len(made) == 0 || keepChats()) {
+		s.finishClose(rid, sessionID)
+		return
+	}
+	go s.finishClose(rid, sessionID) // it talks to the page; other threads go on
+}
+
+// finishClose lets a cancelled turn end first, since that is when it notes the
+// chat it opened. Then the web chats leave the account's side list with the thread.
+func (s *Server) finishClose(rid json.RawMessage, sessionID string) {
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		busy := s.active[sessionID] != nil
+		s.mu.Unlock()
+		if !busy {
+			break
+		}
+	}
+	if made, _ := entryOf(s.loadState(), sessionID)["madeChats"].([]any); len(made) > 0 && !keepChats() {
 		s.logf("session/close %s: %s", sessionID, s.deleteOwnChats(s.baseCtx(), sessionID))
 	}
 	outcome := s.forgetSession(sessionID)
@@ -722,8 +739,14 @@ func (s *Server) forgetSession(sessionID string) map[string]any {
 	}
 	drop := func() {
 		s.mutateState(func(state map[string]any) {
-			delete(sessionsOf(state), sessionID)
-			state["sessions"] = sessionsOf(state)
+			sessions := sessionsOf(state)
+			e, _ := sessions[sessionID].(map[string]any)
+			delete(sessions, sessionID)
+			if made, _ := e["madeChats"].([]any); len(made) > 0 && !keepChats() {
+				// Not deleted yet: a later turn on this account tries again.
+				sessions[sessionID] = map[string]any{"madeChats": made, "touchedAt": e["touchedAt"]}
+			}
+			state["sessions"] = sessions
 		})
 	}
 	if !hasTab {
