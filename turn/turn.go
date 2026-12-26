@@ -534,6 +534,9 @@ func (c *Conversation) RecordState(ctx context.Context) Record {
 	return out
 }
 
+// errUnsent: the whole message is still in the box, so surely nothing was sent.
+var errUnsent = turnErr("the message never left the page; no turn started")
+
 var errNotNew = errors.New("the site opened an existing chat instead of a new one; nothing was typed")
 
 func (c *Conversation) awaitComposer(ctx context.Context, limitS float64) error {
@@ -678,6 +681,9 @@ func (c *Conversation) confirmSent(ctx context.Context, text string) error {
 			}
 		}
 		if time.Now().After(deadline) {
+			if text != "" && Landed(text, s.Draft, 0) {
+				return errUnsent
+			}
 			return turnErr("the message never left the page; no turn started")
 		}
 		select {
@@ -1084,6 +1090,9 @@ func (c *Conversation) Ask(ctx context.Context, text string, limitS float64, pro
 	ReceiptWrite(Receipt{At: now, Site: c.Site.ID, URL: c.url, Tab: &tabID,
 		MessageID: baseID, Sent: core.Snippet(text, 400)}, c.Site.ID, c.Session)
 	if err := c.Send(ctx, text); err != nil {
+		if errors.Is(err, errUnsent) {
+			ReceiptClear(c.Site.ID, c.Session) // no answer can come, so the tab may close
+		}
 		return Result{}, err
 	}
 	if !c.OpenedAt.IsZero() && c.FirstSent == "" {
