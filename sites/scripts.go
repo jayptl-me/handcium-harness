@@ -58,6 +58,8 @@ func buildSampleScript(spec sampleSpec) string {
     window.__diaBeat = { at: Date.now() };
     new MutationObserver(() => { window.__diaBeat.at = Date.now(); })
       .observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
+    // A tab that holds a lock is not put to sleep in the background.
+    if (navigator.locks) navigator.locks.request('handcium-' + Math.random(), () => new Promise(() => {}));
   }
   const c = __COMPOSER__;
 `)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jayptl-me/handcium-harness/hands"
+	"github.com/jayptl-me/handcium-harness/internal/envcompat"
 	"github.com/jayptl-me/handcium-harness/internal/sysutil"
 	"github.com/jayptl-me/handcium-harness/loop"
 	"github.com/jayptl-me/handcium-harness/tabdriver"
@@ -284,6 +285,46 @@ func (s *Server) compact(ctx context.Context, sessionID string, conv *turn.Conve
 
 // ---- own chats --------------------------------------------------------------
 
+// staleChat is how long an untouched session keeps its web chats. A session
+// that was never closed would otherwise leave them in the side list for good.
+const staleChat = 24 * time.Hour
+
+func keepChats() bool { return strings.TrimSpace(os.Getenv("HANDCIUM_KEEP_CHATS")) == "1" }
+
+// sweepStaleChats deletes chats of sessions nobody touched for a day, through
+// the page this turn already has open. Only the same site and browser profile:
+// in another account the chat would look gone when it is not.
+func (s *Server) sweepStaleChats(ctx context.Context, sessionID string, conv *turn.Conversation) {
+	if conv == nil || conv.Site.Delete == "" || keepChats() {
+		return
+	}
+	profile := envcompat.Get("TARGET_PROFILE")
+	for id, v := range sessionsOf(s.loadState()) {
+		e, _ := v.(map[string]any)
+		made, _ := e["madeChats"].([]any)
+		if id == sessionID || len(made) == 0 || nowUnix()-floatField(e, "touchedAt") < staleChat.Seconds() {
+			continue
+		}
+		left := []any{}
+		for _, m := range made {
+			chat, _ := m.(map[string]any)
+			if strField(chat, "site") != conv.Site.ID || strField(chat, "profile") != profile ||
+				conv.DeleteChat(ctx, strField(chat, "id"), chatOpened(chat)) != nil {
+				left = append(left, m)
+			}
+		}
+		if len(left) < len(made) {
+			s.logf("deleted %d web chat(s) of the finished session %s", len(made)-len(left), id)
+			s.stateUpdate(id, map[string]any{"madeChats": left}, nil)
+		}
+	}
+}
+
+// chatOpened allows a minute of slack: the site's clock is not ours.
+func chatOpened(chat map[string]any) time.Time {
+	return time.Unix(int64(floatField(chat, "openedAt")), 0).Add(-time.Minute)
+}
+
 // rememberChat records a chat this session itself opened. Only those may be
 // deleted later; a chat that was joined is somebody else's.
 func (s *Server) rememberChat(sessionID string, conv *turn.Conversation) {
@@ -311,7 +352,8 @@ func (s *Server) rememberChat(sessionID string, conv *turn.Conversation) {
 			}
 		}
 		e["madeChats"] = append(made, map[string]any{
-			"id": id, "site": conv.Site.ID, "openedAt": float64(conv.OpenedAt.Unix())})
+			"id": id, "site": conv.Site.ID, "openedAt": float64(conv.OpenedAt.Unix()),
+			"profile": envcompat.Get("TARGET_PROFILE")})
 		sessions[sessionID] = e
 		state["sessions"] = sessions
 	})
@@ -337,9 +379,7 @@ func (s *Server) deleteOwnChats(ctx context.Context, sessionID string) string {
 		chat, _ := m.(map[string]any)
 		err := errors.New("it is on another site")
 		if strField(chat, "site") == conv.Site.ID {
-			// A minute of slack: the site's clock is not ours.
-			opened := time.Unix(int64(floatField(chat, "openedAt")), 0).Add(-time.Minute)
-			err = conv.DeleteChat(ctx, strField(chat, "id"), opened)
+			err = conv.DeleteChat(ctx, strField(chat, "id"), chatOpened(chat))
 		}
 		if err != nil {
 			left, why = append(left, m), err.Error()
@@ -383,6 +423,17 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		delete(s.cancels, sessionID)
 		s.mu.Unlock()
 	}()
+	// fail ends a turn that produced no answer. Protocol 2 can say so, and then
+	// a client shows the job as failed; protocol 1 only knows the text.
+	fail := func(why string) {
+		if v2 {
+			s.update(sessionID, map[string]any{
+				"sessionUpdate": "state_update", "state": "idle", "stopReason": "error",
+				"error": map[string]any{"code": -32001, "message": why}})
+		} else {
+			s.result(rid, map[string]any{"stopReason": "end_turn"})
+		}
+	}
 	finish := func(reason string) {
 		if v2 {
 			s.update(sessionID, map[string]any{
@@ -405,7 +456,12 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 	userText := unwrap(raw.String())
 	s.logf("session/prompt on %s: %q (v%d)", sessionID, sysutil.TruncateRunes(userText, 120), map[bool]int{true: 2, false: 1}[v2])
 	if v2 {
-		s.result(rid, map[string]any{})
+		// Protocol 2 counts a prompt as accepted only once its message is echoed
+		// under the id the response names. Without the echo a client waits forever.
+		userID := sysutil.RandID("msg_user_", 6)
+		s.result(rid, map[string]any{"messageId": userID})
+		s.update(sessionID, map[string]any{
+			"sessionUpdate": "user_message", "messageId": userID, "content": params["prompt"]})
 		s.update(sessionID, map[string]any{"sessionUpdate": "state_update", "state": "running"})
 	}
 
@@ -438,8 +494,9 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		userText = goalNote(goalText) + userText
 	}
 
-	messageID := sysutil.RandID("msg_", 6)
-	sentText := ""
+	messageID, thoughtID := sysutil.RandID("msg_", 6), sysutil.RandID("msg_", 6)
+	shown := "" // what the page showed so far, sent as thinking: it is a rendered
+	// draft, and the record's own text is the answer, sent once at the end.
 	settling := false
 	stream := func(answerSoFar string) {
 		waiting := strings.HasPrefix(answerSoFar, "still waiting:")
@@ -457,14 +514,14 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 			return // a wait is not part of the answer
 		}
 		delta := ""
-		if strings.HasPrefix(answerSoFar, sentText) {
-			delta = answerSoFar[len(sentText):]
+		if strings.HasPrefix(answerSoFar, shown) {
+			delta = answerSoFar[len(shown):]
 		} else {
 			delta = "\n\n" + answerSoFar
 		}
-		sentText = answerSoFar
+		shown = answerSoFar
 		if delta != "" {
-			s.say(sessionID, delta, messageID)
+			s.think(sessionID, delta, thoughtID)
 		}
 	}
 	if pctx.Err() != nil {
@@ -481,7 +538,7 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 			s.logf("turn transport interrupted: %v", lerr)
 			if v2 {
 				s.say(sessionID, AgentTitle+" could not finish the turn: "+plain(lerr)+s.recoveryNote(sessionID), messageID)
-				finish("end_turn")
+				fail(plain(lerr))
 			} else {
 				s.errorResp(rid, -32001, plain(lerr))
 			}
@@ -489,7 +546,7 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		}
 		s.logf("turn failed: %v", lerr)
 		s.say(sessionID, AgentTitle+" could not finish the turn: "+plain(lerr)+s.recoveryNote(sessionID), messageID)
-		finish("end_turn")
+		fail(plain(lerr))
 		return
 	}
 
@@ -498,16 +555,16 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		return
 	}
 	s.announceChat(sessionID, conv)
+	defer s.sweepStaleChats(s.baseCtx(), sessionID, conv)
+	unread := ""
 
 	if result.Outcome == "max_steps" {
-		if sentText == "" {
-			s.say(sessionID, fmt.Sprintf("_(stopped after %d tool rounds; here is where it got to)_\n\n%s", result.Steps, result.Text), messageID)
-		}
+		s.say(sessionID, fmt.Sprintf("_(stopped after %d tool rounds; here is where it got to)_\n\n%s", result.Steps, result.Text), messageID)
 	} else if result.Outcome == "bridge_asleep" {
 		s.notice(sessionID, "The browser stopped answering",
 			"Open the browser on a chatgpt.com tab and check the extension is awake, then send the message again. The session and its tools were kept.", "warning")
 		if v2 {
-			finish("end_turn")
+			fail("The browser extension stopped answering. The session was kept.")
 		} else {
 			s.errorResp(rid, -32001, "The browser extension stopped answering. The session was kept.")
 		}
@@ -523,19 +580,18 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		s.notice(sessionID, "The browser answered unreadably",
 			remedy+". The session and its tools were kept.", "warning")
 		if v2 {
-			finish("end_turn")
+			fail(remedy)
 		} else {
 			s.errorResp(rid, -32001, "The bridge port answered in a form the extension could not read. The session was kept.")
 		}
 		return
 	} else if result.Outcome == "asking" {
-		if sentText == "" {
-			s.say(sessionID, result.Text, messageID)
-		}
+		s.say(sessionID, result.Text, messageID)
 	} else if result.Outcome != "completed" || strings.TrimSpace(result.Text) == "" {
 		note := fmt.Sprintf("\n\n_(no answer read: the page reported %s after %vs)_", result.Outcome, result.Seconds)
 		s.say(sessionID, note, messageID)
-	} else if sentText == "" {
+		unread = strings.Trim(strings.TrimSpace(note), "_()")
+	} else {
 		s.say(sessionID, result.Text, messageID)
 	}
 
@@ -560,6 +616,10 @@ func (s *Server) prompt(rid json.RawMessage, params map[string]any) {
 		sessions[sessionID] = e
 		state["sessions"] = sessions
 	})
+	if unread != "" {
+		fail(unread)
+		return
+	}
 	finish("end_turn")
 }
 

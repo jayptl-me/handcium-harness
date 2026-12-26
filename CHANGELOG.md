@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Clients that speak protocol 2 (T3 Code) see a turn end. Before, every job stayed "running" for ever, and a failed one never showed as failed.
+- A closed thread deletes the web chats it opened; one nobody touched for a day is cleaned up later. `HANDCIUM_KEEP_CHATS=1` keeps them.
+- The answer arrives once. What the page shows on the way is sent as thinking.
 - A second message in a chat whose tab the browser had put to sleep wakes the tab instead of failing.
 - `/delete-chat` deletes the web chats a session opened itself, and only those (ChatGPT and Claude).
 - ChatGPT opens an empty chat again. On accounts with a dot, the old address led to the dot's page; nothing is typed there now.

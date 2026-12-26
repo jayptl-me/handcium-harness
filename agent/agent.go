@@ -172,6 +172,14 @@ func (s *Server) update(sessionID string, update map[string]any) {
 	s.notify("session/update", map[string]any{"sessionId": sessionID, "update": update})
 }
 
+// think sends text that is not the answer: the page while it still writes.
+func (s *Server) think(sessionID, text, messageID string) {
+	s.update(sessionID, map[string]any{
+		"sessionUpdate": "agent_thought_chunk", "messageId": messageID,
+		"content": map[string]any{"type": "text", "text": text},
+	})
+}
+
 func (s *Server) say(sessionID, text, messageID string) {
 	s.update(sessionID, map[string]any{
 		"sessionUpdate": "agent_message_chunk", "messageId": messageID,
@@ -684,6 +692,11 @@ func (s *Server) closeSession(rid json.RawMessage, params map[string]any) {
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	// The thread is done, so its web chats leave the account's side list too.
+	made, _ := entryOf(s.loadState(), sessionID)["madeChats"].([]any)
+	if len(made) > 0 && !keepChats() {
+		s.logf("session/close %s: %s", sessionID, s.deleteOwnChats(s.baseCtx(), sessionID))
 	}
 	outcome := s.forgetSession(sessionID)
 	s.logf("session/close %s (%v: %v)", sessionID, outcome["closed"], outcome["why"])
