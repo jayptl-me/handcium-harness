@@ -32,10 +32,12 @@ type page struct {
 	notes          string
 }
 
-func (p *page) ID() int       { return 7 }
-func (p *page) Close() error  { p.closed = true; return nil }
+func (p *page) ID() int                      { return 7 }
+func (p *page) Close() error                 { p.closed = true; return nil }
 func (p *page) Reload(context.Context) error { return nil }
-func (p *page) CDP(context.Context, string, map[string]any) (any, error) { return map[string]any{}, nil }
+func (p *page) CDP(context.Context, string, map[string]any) (any, error) {
+	return map[string]any{}, nil
+}
 func (p *page) Eval(ctx context.Context, s string) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -93,10 +95,10 @@ func (d driver) EnsureWindow(context.Context) (int, error) { return 3, nil }
 func (d driver) Claim(context.Context, string, bool, int) (turn.Tab, int, error) {
 	return d.p, 3, nil
 }
-func (d driver) ActivateTab(context.Context, int) error       { return nil }
+func (d driver) ActivateTab(context.Context, int) error        { return nil }
 func (d driver) Attach(context.Context, int) (turn.Tab, error) { return d.p, nil }
-func (d driver) CloseTab(context.Context, int) error          { return nil }
-func (d driver) TidyWindows(context.Context) error            { return nil }
+func (d driver) CloseTab(context.Context, int) error           { return nil }
+func (d driver) TidyWindows(context.Context) error             { return nil }
 
 func setup(t *testing.T, p *page) (Options, *[]string) {
 	t.Helper()
@@ -219,6 +221,6 @@ func TestALimitIsNamedAndTheChatStillGoes(t *testing.T) {
 
 type limitPacer struct{}
 
-func (limitPacer) Blocked(string) string               { return "" }
-func (limitPacer) Record(string, string)               {}
-func (limitPacer) NoteLimit(text, _ string) bool       { return strings.Contains(text, "limit") }
+func (limitPacer) Blocked(string) string         { return "" }
+func (limitPacer) Record(string, string)         {}
+func (limitPacer) NoteLimit(text, _ string) bool { return strings.Contains(text, "limit") }
