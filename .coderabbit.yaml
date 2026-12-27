@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: Plain and short. Name the bug, the line and the fix. Skip praise and style nits.
+reviews:
+  profile: chill
+  poem: false
+  sequence_diagrams: false
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_pause_after_reviewed_commits: 2
+    base_branches: [dj/features, main]
+    ignore_title_keywords: [WIP, 'chore(deps)']
+  path_filters:
+    - '!**/*.lock'
+    - '!**/go.sum'
+    - '!**/dist/**'
+    - '!**/*.{png,jpg,jpeg,webp,gif,ico,svg,woff2}'

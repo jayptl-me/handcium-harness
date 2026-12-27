@@ -1,0 +1,6 @@
+type:docs:
+  - changed-files:
+      - any-glob-to-any-file: ["**/*.md"]
+type:chore:
+  - changed-files:
+      - any-glob-to-any-file: [".github/**", "scripts/**"]

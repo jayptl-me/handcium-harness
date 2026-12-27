@@ -1,0 +1,10 @@
+changelog:
+  categories:
+    - title: New
+      labels: [type:feature, enhancement]
+    - title: Fixed
+      labels: [type:bug, bug]
+    - title: Security
+      labels: [type:security]
+    - title: Other changes
+      labels: ['*']
