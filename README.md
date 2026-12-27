@@ -4,7 +4,9 @@
 
 <h1 align="center">Handcium Harness</h1>
 
-<p align="center">Let ChatGPT, Claude, Gemini and Mistral work on your computer, from the web chats you already use.</p>
+<p align="center">
+  <strong>Let your web chats work on your computer, from the sites you already use.</strong>
+</p>
 
 <p align="center">
   <a href="https://github.com/jayptl-me/handcium-harness/actions/workflows/ci.yml"><img src="https://github.com/jayptl-me/handcium-harness/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
@@ -39,7 +41,7 @@ go build -o bin/handcium-harness ./cmd/handcium-harness
 | Command | What it does |
 |---|---|
 | `setup` | Guided setup, in the browser or with `--cli` |
-| `agent` | Agent Client Protocol server for editors such as Zed and T3 Code |
+| `agent` | Agent Client Protocol server for supported editors |
 | `hands --session <id> --cwd <dir>` | File and command tools for one session and one folder |
 | `hands allow --session <id> --cwd <dir> --minutes 15 --write --run` | Allow writing and commands for a limited time |
 | `models refresh` | Read the current model list from each chat site |
@@ -47,7 +49,7 @@ go build -o bin/handcium-harness ./cmd/handcium-harness
 
 Without `hands allow`, a session can read its folder and use read-only Git, nothing more.
 
-## Connect Claude or Mistral
+## Connect a supported web chat
 
 Web chats need a public address. Tailscale Funnel gives you one for free.
 
@@ -64,8 +66,8 @@ tailscale funnel --bg 9888
 
 Then add `https://<computer>.<tailnet>.ts.net/mcp` as a custom connector:
 
-- **Claude:** Customize, Connectors, Add custom connector.
-- **Mistral:** Connectors, New connector, Custom MCP Connector.
+- For a chat with a **Customize** menu: **Connectors**, **Add custom connector**.
+- For a chat with direct connector settings: **Connectors**, **New connector**, **Custom MCP Connector**.
 
 A sign-in page opens. Paste the contents of your token file there. The token works only on
 that page, so do not add it to the connector as a key or header.
@@ -114,6 +116,9 @@ finish.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for building and testing, and
 [SECURITY.md](SECURITY.md) to report a security problem privately.
+
+Community links: [Code of conduct](CODE_OF_CONDUCT.md), [support](.github/SUPPORT.md),
+and [changes](CHANGELOG.md).
 
 ## Licence
 
