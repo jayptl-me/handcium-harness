@@ -25,7 +25,7 @@ To let an agent control your browser instead, see the sister project
 
 ## Install
 
-You need Go 1.27 or newer.
+You need Go 1.27.5 or newer.
 
 ```bash
 git clone https://github.com/jayptl-me/handcium-harness

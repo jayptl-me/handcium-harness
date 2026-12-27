@@ -5,7 +5,7 @@ small fix, open an issue first so we can agree on the approach.
 
 ## Build and test
 
-You need Go 1.27 or newer. The browser tests also need Chromium.
+You need Go 1.27.5 or newer. The browser tests also need Chromium.
 
 ```bash
 go build -o bin/handcium-harness ./cmd/handcium-harness
