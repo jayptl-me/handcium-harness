@@ -107,6 +107,17 @@ const chatgptDelete = `(async () => {
   return JSON.stringify(d.ok ? {ok: true} : {ok: false, why: 'delete ' + d.status});
 })()`
 
+// ChatGPTModel answers which model wrote the last reply of __CHAT__, by the chat's own record.
+var ChatGPTModel = strings.Replace(`(async () => {
+  %s
+  const r = await fetch('/backend-api/conversation/' + encodeURIComponent(__CHAT__), {headers: h});
+  if (!r.ok) return '';
+  const all = Object.values((await r.json()).mapping || {}).map(n => n.message)
+    .filter(m => m && m.author && m.author.role === 'assistant' && m.metadata && m.metadata.model_slug)
+    .sort((a, b) => (a.create_time || 0) - (b.create_time || 0));
+  return all.length ? all[all.length - 1].metadata.model_slug : '';
+})()`, "%s", chatgptToken, 1)
+
 func chatgptDone(record map[string]any) bool {
 	if busy, _ := record["busy"].(bool); busy {
 		return false

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `handcium-harness ask < question` asks one question in a new ChatGPT chat, prints the answer with its sources and deletes that chat, also when it is cut off.
 - ChatGPT's own page components (cards, tables with `<Link>`, `<Cite>` marks, small loops) arrive as plain Markdown with real source links.
 - A swallowed click on Send is repeated while the message is still in the box.
 - The chat may use its own web search; before, it was told to ignore it.

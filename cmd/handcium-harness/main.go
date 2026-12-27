@@ -24,6 +24,7 @@ import (
 
 var subcommands = map[string]bool{
 	"agent":  true,
+	"ask":    true,
 	"hands":  true,
 	"models": true,
 	"setup":  true,
@@ -34,7 +35,7 @@ func main() {
 	os.Exit(run(os.Args))
 }
 
-const usageFmt = "usage: %s [agent|hands|models|setup|web]\n"
+const usageFmt = "usage: %s [agent|ask|hands|models|setup|web]\n"
 
 func run(argv []string) int {
 	if len(argv) == 0 {
@@ -58,6 +59,8 @@ func run(argv []string) int {
 			return 1
 		}
 		return 0
+	case "ask":
+		return runAsk(ctx, args, os.Stdin, os.Stdout, os.Stderr)
 	case "hands":
 		return runHands(ctx, args)
 	case "models":
