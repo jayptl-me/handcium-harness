@@ -830,7 +830,6 @@ func TestGateSafeModeValidAndSafeOnlyRefusals(t *testing.T) {
 		`git log -n 5`,
 		`git diff HEAD~1`,
 		`git -C sub status`,
-		`rg pattern src/`,
 		`cat "src/main.go"`,
 		`ls | head -n 5`,
 	}
@@ -841,6 +840,7 @@ func TestGateSafeModeValidAndSafeOnlyRefusals(t *testing.T) {
 	}
 
 	safeRefused := []string{
+		`rg pattern src/`,
 		`sort -o out.txt in.txt`,
 		`git branch -D main`,
 		`git remote add origin https://example.com/repo.git`,
