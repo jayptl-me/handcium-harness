@@ -150,12 +150,15 @@ func coveredBy(bases []string, path string) bool {
 }
 
 // writeProtectedPaths may be read but never changed from a web door: the
-// folder macOS starts programs from at login, and this program itself.
+// folder macOS starts programs from at login, this program itself, and the
+// ssh client config, because the box tool's ssh reads that file and a planted
+// ProxyCommand or LocalCommand would run on this machine (round 3, 28 Dec).
 func writeProtectedPaths() []string {
 	out := []string{canonicalPath(filepath.Join(homeDir(), "Library", "LaunchAgents"))}
 	if exe, err := os.Executable(); err == nil {
 		out = append(out, canonicalPath(exe))
 	}
+	out = append(out, canonicalPath(filepath.Join(homeDir(), ".ssh", "config")))
 	return out
 }
 
@@ -489,7 +492,12 @@ func globReachesProtectedPath(ctx context.Context, candidate string) bool {
 	for _, pattern := range patterns {
 		matches, err := filepath.Glob(pattern)
 		if err != nil {
-			continue
+			// The shell parses bracket classes differently than Go: dash
+			// reads []x] as the class {']','x'} where Go sees a syntax
+			// error, and reads an unbalanced [ as a literal character. The
+			// gate cannot say what the shell will open, so a pattern it
+			// cannot check is refused.
+			return true
 		}
 		for _, m := range matches {
 			if IsProtectedPath(m) {
@@ -508,22 +516,45 @@ func globReachesProtectedPath(ctx context.Context, candidate string) bool {
 // recursion four ways (also --rec… and --directories=recurse, verified on the
 // box) and git show/blame and a patch-mode git log print file content from a
 // repository the gate cannot see into, so all of those are refused too.
+// grep's directory action is read by value: -d read and --directories=read
+// (and -d skip) do not descend, so they stay allowed; every other action
+// descends or makes grep fail, so they are refused.
 func safeModeUnauditableReadWhy(verb string, args []parsedWord) string {
+	const grepRecWhy = `"grep with recursive directory search" is refused in safe mode: it walks into protected folders (-r, -R, -d recurse, --rec*, --directories=* are all recursive); search named files, or run in work mode`
 	switch verb {
 	case "grep":
-		for _, a := range args[1:] {
+		action := ""
+		words := args[1:]
+		for i, a := range words {
 			w := a.Value
-			if strings.HasPrefix(w, "--rec") ||
-				strings.HasPrefix(w, "--directories") ||
-				(w == "-d" || (strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsRune(w, 'd'))) {
-				return `"grep with recursive directory search" is refused in safe mode: it walks into protected folders (-r, -R, -d recurse, --rec*, --directories=* are all recursive); search named files, or run in work mode`
+			if strings.HasPrefix(w, "--rec") {
+				return grepRecWhy
 			}
-			if w == "--recursive" {
-				return `"grep --recursive" is refused in safe mode: it walks into protected folders; search named files, or run in work mode`
+			if w == "--directories" || strings.HasPrefix(w, "--directories=") {
+				if eq := strings.IndexByte(w, '='); eq >= 0 {
+					action = w[eq+1:]
+				} else if i+1 < len(words) {
+					action = words[i+1].Value
+				}
+				continue
 			}
-			if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, "rR") {
-				return `"grep -r/-R" is refused in safe mode: it walks into protected folders; search named files, or run in work mode`
+			if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") {
+				if strings.ContainsAny(w, "rR") {
+					return `"grep -r/-R" is refused in safe mode: it walks into protected folders; search named files, or run in work mode`
+				}
+				if idx := strings.IndexByte(w, 'd'); idx >= 0 {
+					if idx+1 < len(w) {
+						action = w[idx+1:]
+					} else if i+1 < len(words) {
+						action = words[i+1].Value
+					}
+				}
 			}
+		}
+		switch strings.ToLower(action) {
+		case "", "read", "skip":
+		default:
+			return grepRecWhy
 		}
 	case "rg":
 		return `"rg" is refused in safe mode: it searches folders recursively; use grep on named files, or run in work mode`
@@ -536,8 +567,15 @@ func safeModeUnauditableReadWhy(verb string, args []parsedWord) string {
 	case "git":
 		subcmd, subIdx, _ := resolveSubcommand(verb, args)
 		switch subcmd {
-		case "show", "blame":
-			return fmt.Sprintf("'git %s' is refused in safe mode: it prints file content from history or the worktree, which the gate cannot audit against protected paths", subcmd)
+		case "show":
+			// git show is allowed when every argument confines it to names,
+			// counts or the commit message (--stat, --name-only, -s, ...);
+			// bare show and any patch flag print file content.
+			if why := gitShowPatchModeWhy(args, subIdx); why != "" {
+				return fmt.Sprintf("'git show %s' is refused in safe mode: it prints file content from history, which the gate cannot audit against protected paths (--stat, --name-only, --name-status or -s keep it to names and counts)", why)
+			}
+		case "blame":
+			return "'git blame' is refused in safe mode: it prints file content from history or the worktree, which the gate cannot audit against protected paths"
 		case "log", "shortlog":
 			for _, a := range args[subIdx+1:] {
 				w := a.Value
@@ -547,6 +585,206 @@ func safeModeUnauditableReadWhy(verb string, args []parsedWord) string {
 					return "'git log in patch mode' is refused in safe mode: it prints file content from history, which the gate cannot audit against protected paths"
 				}
 			}
+		}
+	}
+	return ""
+}
+
+// gitShowPatchModeWhy names the argument that makes a git show print file
+// content, or "" when the show is confined to names, counts and messages:
+// some diff-suppressing flag is present and no patch flag is.
+func gitShowPatchModeWhy(args []parsedWord, subIdx int) string {
+	if subIdx < 0 {
+		return "(bare show prints the patch)"
+	}
+	patch := ""
+	suppressed := false
+	for _, a := range args[subIdx+1:] {
+		w := a.Value
+		if !strings.HasPrefix(w, "-") || w == "-" {
+			continue
+		}
+		switch {
+		case w == "-p" || w == "-u" || w == "-m" || w == "-c" || w == "-W" || w == "--cc" ||
+			strings.HasPrefix(w, "--patch") || strings.HasPrefix(w, "-U") ||
+			strings.HasPrefix(w, "--unified"):
+			patch = w
+		case w == "-s" || w == "--no-patch" || w == "--stat" || w == "--shortstat" ||
+			w == "--numstat" || w == "--raw" || w == "--name-only" || w == "--name-status" ||
+			w == "--dirstat" || w == "--summary":
+			suppressed = true
+		}
+	}
+	if patch != "" {
+		return patch
+	}
+	if !suppressed {
+		return "(bare show prints the patch)"
+	}
+	return ""
+}
+
+// ---- the operating-system barrier --------------------------------------------
+
+// gitWorkdirFromArgs is the folder a git command runs in: the -C value when
+// given, else the session folder.
+func gitWorkdirFromArgs(ctx context.Context, args []parsedWord, subIdx int) string {
+	wd, _ := WorkingDir(ctx)
+	for i := 1; i < subIdx && i < len(args); i++ {
+		w := args[i].Value
+		abs := func(p string) string {
+			p = expandUser(p)
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(wd, p)
+			}
+			return p
+		}
+		if w == "-C" && i+1 < len(args) {
+			return abs(args[i+1].Value)
+		}
+		if strings.HasPrefix(w, "-C") && len(w) > 2 {
+			return abs(w[2:])
+		}
+	}
+	return wd
+}
+
+// bwrapPath is the bubblewrap binary when it is installed, else "". Linux has
+// no sandbox-exec; bubblewrap is the OS barrier for safe and work mode there.
+// HANDCIUM_BWRAP=none forces the no-barrier shape (tests, and an operator who
+// wants the refusal instead); the door never passes HANDCIUM_* variables to
+// the commands it runs, so a command cannot set it.
+func bwrapPath() string {
+	if runtimeGOOS != "linux" {
+		return ""
+	}
+	if p := strings.TrimSpace(os.Getenv("HANDCIUM_BWRAP")); p != "" {
+		if p == "none" {
+			return ""
+		}
+		return p
+	}
+	if p, err := exec.LookPath("bwrap"); err == nil {
+		return p
+	}
+	return ""
+}
+
+// linuxBarrierPrefix builds the bubblewrap argv prefix that hides the
+// protected paths from the command and from everything it starts: an empty
+// tmpfs over each protected folder and /dev/null bound over each protected
+// file — the Linux shape of the Mac profile's deny file-read* file-write*
+// subpath. The rest of the tree, /dev and /proc stay as they are, so ordinary
+// commands and ssh keep working. A child (ssh's ProxyCommand, a LocalCommand)
+// inherits the hiding, which is the point: the gate checks words, the barrier
+// binds paths.
+func linuxBarrierPrefix() []string {
+	// /dev comes from --dev, not --dev-bind: a device node bound from the
+	// host is owned by a user the new namespace cannot map, and opening it
+	// read-write (git opens /dev/null that way) is denied. A fresh --dev
+	// tmpfs owns its nodes properly. /dev first would be covered by the root
+	// bind, so the root bind comes first and /dev, /proc overlay it.
+	args := []string{
+		bwrapPath(), "--die-with-parent",
+		"--bind", "/", "/",
+		"--proc", "/proc",
+		"--dev", "/dev",
+	}
+	prot := protectedPaths()
+	for i, p := range prot {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		// A path inside an already-hidden path needs no mount of its own,
+		// and binding one would fail: the mount point does not exist in the
+		// new namespace once the parent folder is hidden.
+		covered := false
+		for j, q := range prot {
+			if i != j && q != p && isWithin(q, p) {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		if st.IsDir() {
+			args = append(args, "--tmpfs", p)
+		} else {
+			args = append(args, "--ro-bind", "/dev/null", p)
+		}
+	}
+	return args
+}
+
+// BarrierRefusal is why safe mode refuses to run a command on this system, or
+// "" when an OS barrier is available (or the mode does not need one). The
+// gate checks the words of a command; without the barrier nothing checks what
+// the running process actually opens, and safe mode does not run blind.
+func BarrierRefusal() string {
+	if Mode != "safe" && Mode != "work" {
+		return ""
+	}
+	if runtimeGOOS == "darwin" {
+		if st, err := os.Stat(sandboxExecPath); err != nil || st.IsDir() {
+			return "sandbox-exec is missing; safe and work modes refuse to run commands without the macOS sandbox"
+		}
+		return ""
+	}
+	if runtimeGOOS == "linux" {
+		if bwrapPath() != "" {
+			return ""
+		}
+		if Mode == "safe" {
+			return "no OS barrier is available on this system (bubblewrap is not installed and landlock is not wired), so safe mode refuses to run commands; install bubblewrap, or run with a person present"
+		}
+	}
+	return ""
+}
+
+// gitChangedProtectedWhy says why a git diff in this working folder would
+// print a protected file's changes, or "" when nothing protected changed.
+// Tracked changes only: git diff never prints untracked files. Porcelain
+// names paths relative to the repository root, so the root is resolved
+// first; the check runs before any diff is printed, in every mode.
+func gitChangedProtectedWhy(ctx context.Context, workdir string) string {
+	root, err := realPath(workdir)
+	if err != nil {
+		return ""
+	}
+	top := RunOnce(ctx, "git", 20, false, gitSafeArgs("-C", root, "rev-parse", "--show-toplevel"))
+	if ok, _ := top["ok"].(bool); ok {
+		if line := strings.TrimSpace(fmt.Sprint(top["output"])); line != "" {
+			if r, err := realPath(line); err == nil {
+				root = r
+			}
+		}
+	}
+	status := RunOnce(ctx, "git", 20, false,
+		gitSafeArgs("-C", root, "status", "--porcelain", "--untracked-files=all"))
+	if ok, _ := status["ok"].(bool); !ok {
+		return ""
+	}
+	for _, line := range strings.Split(fmt.Sprint(status["output"]), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if len(line) < 4 || strings.HasPrefix(line, "??") {
+			continue
+		}
+		name := strings.TrimSpace(line[3:])
+		if idx := strings.Index(name, " -> "); idx >= 0 {
+			name = name[idx+4:]
+		}
+		name = strings.Trim(name, `"`)
+		if name == "" {
+			continue
+		}
+		p := name
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, p)
+		}
+		if IsProtectedPath(p) {
+			return "the working tree has changes to a protected file"
 		}
 	}
 	return ""

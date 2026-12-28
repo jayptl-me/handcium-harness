@@ -26,6 +26,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Install bubblewrap (Linux OS barrier for safe and work mode)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends bubblewrap
       - run: go mod verify
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...

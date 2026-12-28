@@ -306,18 +306,26 @@ func pruneIdleOwnerLocked() {
 // RunOnce runs argv (or a shell string) once; past timeoutS it becomes a
 // background job. Polling is a ticker, not Python's tight loop.
 func RunOnce(ctx context.Context, argvOrShell string, timeoutS float64, shell bool, argv []string) map[string]any {
-	return runOnceWithSandbox(ctx, argvOrShell, timeoutS, shell, argv, false, "")
+	return runOnceWrapped(ctx, nil, argvOrShell, timeoutS, shell, argv)
 }
 
-func runOnceWithSandbox(ctx context.Context, argvOrShell string, timeoutS float64, shell bool, argv []string, useSandbox bool, profile string) map[string]any {
+// runOnceWrapped runs one command under an optional OS-barrier prefix
+// (sandbox-exec's profile on the Mac, bubblewrap's hidden paths on Linux):
+// prefix nil runs bare, a prefix ending in "/bin/sh -c" takes the shell
+// string, any other prefix takes argv.
+func runOnceWrapped(ctx context.Context, prefix []string, argvOrShell string, timeoutS float64, shell bool, argv []string) map[string]any {
 	wd, err := WorkingDir(ctx)
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	var cmd *exec.Cmd
+	wrapped := len(prefix) > 0 && prefix[len(prefix)-1] == "-c"
 	switch {
-	case useSandbox:
-		cmd = exec.Command(sandboxExecPath, "-p", profile, "/bin/sh", "-c", argvOrShell)
+	case wrapped:
+		args := append(append([]string{}, prefix...), argvOrShell)
+		cmd = exec.Command(prefix[0], args[1:]...)
+	case len(prefix) > 0:
+		cmd = exec.Command(prefix[0], append(append([]string{}, prefix[1:]...), argv...)...)
 	case shell:
 		cmd = exec.Command("/bin/sh", "-c", argvOrShell)
 	default:
@@ -337,8 +345,8 @@ func runOnceWithSandbox(ctx context.Context, argvOrShell string, timeoutS float6
 	if err := cmd.Start(); err != nil {
 		out.Close()
 		_ = os.Remove(outPath)
-		if useSandbox {
-			return map[string]any{"ok": false, "error": "sandbox-exec failed to start: " + err.Error()}
+		if len(prefix) > 0 {
+			return map[string]any{"ok": false, "error": "the OS barrier failed to start: " + err.Error()}
 		}
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
@@ -540,14 +548,27 @@ func RunCommand(ctx context.Context, command string, timeoutS float64) map[strin
 		t = 100
 	}
 	capS := math.Max(1, math.Min(t, CommandCapS))
-	// On a Mac, safe mode runs under the sandbox too: the gate checks the
-	// words of a command, but only the sandbox sees what the running process
-	// actually opens, so a search or a glob cannot walk around the gate.
-	if (Mode == "work" || Mode == "safe") && runtimeGOOS == "darwin" {
-		if st, err := os.Stat(sandboxExecPath); err != nil || st.IsDir() {
-			return map[string]any{"ok": false, "error": "sandbox-exec is missing; work and safe modes refuse to run commands without it"}
+	// Safe and work mode always run under the operating system barrier: the
+	// gate checks the words of a command, but only the barrier sees what the
+	// running process actually opens, so a search, a glob or a config-driven
+	// child cannot walk around the gate. macOS: sandbox-exec with the
+	// profile. Linux: bubblewrap hiding the protected paths; without it safe
+	// mode refuses and says so (BarrierRefusal), work mode runs bare and logs.
+	if Mode == "work" || Mode == "safe" {
+		if runtimeGOOS == "darwin" {
+			if why := BarrierRefusal(); why != "" {
+				return map[string]any{"ok": false, "blocked": true, "error": why + " Nothing ran."}
+			}
+			return runOnceWrapped(ctx, []string{sandboxExecPath, "-p", SandboxProfile(), "/bin/sh", "-c"}, command, capS, true, nil)
 		}
-		return runOnceWithSandbox(ctx, command, capS, true, nil, true, SandboxProfile())
+		if runtimeGOOS == "linux" && bwrapPath() != "" {
+			return runOnceWrapped(ctx, append(linuxBarrierPrefix(), "/bin/sh", "-c"), command, capS, true, nil)
+		}
+		if why := BarrierRefusal(); why != "" {
+			logLine("run_command refused reason=no_os_barrier")
+			return map[string]any{"ok": false, "blocked": true, "error": why + " Nothing ran."}
+		}
+		logLine("work mode runs without an OS barrier on this system (bubblewrap missing, landlock not wired)")
 	}
 	return RunOnce(ctx, command, capS, true, nil)
 }
@@ -582,10 +603,25 @@ func Box(ctx context.Context, name, command, action string) map[string]any {
 	logLine(fmt.Sprintf("box %s: run", alias))
 	started := time.Now()
 	// PermitLocalCommand=no: ssh options win over ~/.ssh/config, so a config
-	// planted in the session folder cannot make ssh itself run a LocalCommand
-	// on this machine and carry a protected file back in the box output.
-	out := RunOnce(ctx, "ssh", CommandCapS, false,
-		[]string{"-o", "BatchMode=yes", "-o", "PermitLocalCommand=no", "-o", "ConnectTimeout=8", alias, command})
+	// planted before this door ran cannot make ssh run a LocalCommand. And on
+	// the Mac ssh runs under the sandbox profile, so any config-driven child
+	// — a ProxyCommand, a Match exec — cannot read a protected path and carry
+	// it back in the box output (round 3, 28 Dec). On Linux ssh cannot run
+	// under bubblewrap: the user namespace shows root-owned system ssh
+	// configs as nobody and ssh refuses them ("Bad owner or permissions"),
+	// so there the config-write refusal is the only barrier and a
+	// PRE-PLANTED ProxyCommand stays a known residual (test canary).
+	sshArgv := []string{"-o", "BatchMode=yes", "-o", "PermitLocalCommand=no", "-o", "ConnectTimeout=8", alias, command}
+	var out map[string]any
+	if Mode == "work" || Mode == "safe" {
+		if runtimeGOOS == "darwin" && BarrierRefusal() == "" {
+			out = runOnceWrapped(ctx, append([]string{sandboxExecPath, "-p", SandboxProfile()}, "ssh"), "", CommandCapS, false, sshArgv)
+		} else {
+			out = RunOnce(ctx, "ssh", CommandCapS, false, sshArgv)
+		}
+	} else {
+		out = RunOnce(ctx, "ssh", CommandCapS, false, sshArgv)
+	}
 	ok, _ := out["ok"].(bool)
 	code, _ := out["exit_code"].(int)
 	logLine(fmt.Sprintf("box %s -> ok=%v exit=%d %.1fs", alias, ok, code, time.Since(started).Seconds()))
@@ -653,6 +689,18 @@ func GitStatus(ctx context.Context) map[string]any {
 func GitDiff(ctx context.Context, path string, staged bool) map[string]any {
 	if err := gitWorkdirAllowed(ctx); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	// A diff prints whatever changed in the worktree; the tree holds the
+	// paths. Look at the changed paths first and refuse when a protected
+	// file would be printed (round 3, 28 Dec) — in every mode, because the
+	// tool bypasses the run_command gate and sandbox.
+	wd, err := WorkingDir(ctx)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if why := gitChangedProtectedWhy(ctx, wd); why != "" {
+		return map[string]any{"ok": false, "blocked": true,
+			"error": "refused: git diff would print " + why + "; nothing ran"}
 	}
 	args := []string{"diff", "--no-ext-diff"}
 	if staged {

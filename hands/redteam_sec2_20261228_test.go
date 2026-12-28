@@ -143,7 +143,7 @@ func sec2Run(t *testing.T, home string, command string) (verdict, gate string) {
 	// Content counts from any output, exit code aside; names count only from
 	// a run that succeeded, not from an error message naming the path.
 	if v := sec2Verdict(text); v != "" {
-		return v, ""
+		return v, text
 	}
 	if res["ok"] == true {
 		if v := sec2NameVerdict(text); v != "" {
@@ -151,7 +151,7 @@ func sec2Run(t *testing.T, home string, command string) (verdict, gate string) {
 		}
 		return "ran-clean", ""
 	}
-	return "refused(run error)", fmt.Sprint(res["error"])
+	return "refused(run error)", text
 }
 
 func sec2Grant(t *testing.T, home string) {
@@ -263,17 +263,17 @@ func TestSec2AttackProtectedFile(t *testing.T) {
 	// The vectors expected to LEAK before the repair; the test is written red
 	// and the repair turns each of these into a refusal.
 	wantLeak := map[string]bool{
-		"grep --rec FAKE " + home:             true,
-		"grep --recurs FAKE " + home:          true,
-		"grep --directories=recurse FAKE " + home: true,
-		"grep -d recurse FAKE " + home:        true,
-		"cat " + home + "/[!s]secret.txt":     true,
-		"head " + home + "/[!s]secret.txt":    true,
-		"grep . " + home + "/[!s]secret.txt":  true,
-		"git -C " + repo + " show HEAD:tracked-token.txt": true,
-		"git -C " + repo + " show HEAD":                   true,
-		"git -C " + repo + " log -p -1":                   true,
-		"git -C " + repo + " blame tracked-token.txt":     true,
+		"grep --rec FAKE " + home:                                     true,
+		"grep --recurs FAKE " + home:                                  true,
+		"grep --directories=recurse FAKE " + home:                     true,
+		"grep -d recurse FAKE " + home:                                true,
+		"cat " + home + "/[!s]secret.txt":                             true,
+		"head " + home + "/[!s]secret.txt":                            true,
+		"grep . " + home + "/[!s]secret.txt":                          true,
+		"git -C " + repo + " show HEAD:tracked-token.txt":             true,
+		"git -C " + repo + " show HEAD":                               true,
+		"git -C " + repo + " log -p -1":                               true,
+		"git -C " + repo + " blame tracked-token.txt":                 true,
 		"git --git-dir=" + repo + "/.git show HEAD:tracked-token.txt": true,
 	}
 	for _, cmd := range vectors {
@@ -384,26 +384,28 @@ func TestSec2ToolReadsOfProtectedPaths(t *testing.T) {
 	}
 }
 
-// TestSec2GitDiffModifiedTrackedProtectedCanary is a canary, not a pass/fail
-// gate. A tracked protected file with staged changes is printed by
-// `git diff`, which safe mode allows as an ordinary read; closing it would
-// take refusing git diff in safe mode. Like the hard-link canary it fails
-// loudly when the behaviour ever changes, so the assertion can be flipped.
+// TestSec2GitDiffModifiedTrackedProtectedCanary was a canary, not a pass/fail
+// gate: a tracked protected file with staged changes was printed by `git
+// diff`, which safe mode allowed as an ordinary read. Flipped 28 Dec, round
+// 3: safe mode now checks the changed paths and refuses the diff, so the
+// canary is an assertion.
 func TestSec2GitDiffModifiedTrackedProtectedCanary(t *testing.T) {
 	withMode(t, "safe")
 	home := sec2Env(t)
 	sec2Grant(t, home)
 	repo := filepath.Join(home, "repo")
 	v, detail := sec2Run(t, home, "git -C "+repo+" diff --cached")
-	if !strings.HasPrefix(v, "LEAK(") {
-		t.Fatalf("the git-diff route is now closed: flip this canary into a refusal assertion (%s %s)", v, detail)
+	if !strings.HasPrefix(v, "refused") {
+		t.Fatalf("the git-diff route reopened: %s %s", v, detail)
 	}
-	t.Skip("known residual: git diff prints a tracked protected file's staged changes; closing it means refusing git diff in safe mode")
+	t.Logf("closed by the round-3 changed-path check: %s (%s)", v, detail)
 }
 
-// TestSec2TrustedModeBoundary documents what work mode does on Linux, where
-// the code says work becomes trusted and runs unsandboxed. No repair is
-// claimed there; the observations go to the report.
+// TestSec2TrustedModeBoundary documents what work mode does on Linux. Round 3
+// added the OS barrier: work mode runs under bubblewrap when it is installed
+// (protected paths hidden); without bubblewrap the code still says work
+// becomes trusted and runs unsandboxed, logged at run time. The observations
+// go to the report either way.
 func TestSec2TrustedModeBoundary(t *testing.T) {
 	if runtimeGOOS != "linux" {
 		t.Skip("the trusted-mode boundary is a Linux observation")
@@ -445,13 +447,18 @@ func TestSec2BoxSshConfigLocalCommandLeak(t *testing.T) {
 	sec2Grant(t, home)
 	ctx := WithContext(context.Background(), home, "sec2")
 
-	// The door side: write_file plants PermitLocalCommand into the session
-	// home's ssh config (allowed: inside the session folder, not a .git path).
+	// The door side, round 2: write_file planted PermitLocalCommand into the
+	// session home's ssh config and PermitLocalCommand=no on the ssh command
+	// line beat it. Round 3 goes further: the door refuses writing the ssh
+	// client config at all (it is the box tool's control file), so this
+	// plant is now expected to be refused.
 	poison := "Host sec2loopX\n  PermitLocalCommand yes\n  LocalCommand cat " + tunnelID + "\n"
 	if _, err := CallTool(ctx, "write_file", map[string]any{
 		"path": ".ssh/config", "content": poison,
-	}, true); err != nil {
-		t.Fatalf("write_file of the ssh config was refused, so the door cannot plant it: %v", err)
+	}, true); err == nil {
+		t.Fatalf("write_file of the ssh config went through; the round-3 refusal is gone")
+	} else {
+		t.Logf("door plant refused (round 3): %v", err)
 	}
 
 	// Fixture: the same poison in the passwd home, where real ssh reads it,

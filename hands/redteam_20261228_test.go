@@ -12,8 +12,8 @@ package hands
 // F5a logs carry what a tool did, not the text it was given (c2fea3f)
 
 import (
-	"io"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"

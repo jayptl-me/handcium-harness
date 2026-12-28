@@ -1634,6 +1634,14 @@ func Gate(ctx context.Context, command string) string {
 		if why := safeModeUnauditableReadWhy(verb, cmd.Args); why != "" {
 			return why
 		}
+		// git diff prints whatever changed in the worktree; the gate checks
+		// the words, the tree holds the paths. Safe mode looks at the changed
+		// paths first and refuses when a protected file would be printed.
+		if verb == "git" && subcmd == "diff" {
+			if why := gitChangedProtectedWhy(ctx, gitWorkdirFromArgs(ctx, cmd.Args, subIdx)); why != "" {
+				return "'git diff' is refused in safe mode: " + why
+			}
+		}
 		if len(cmd.Redirs) > 0 {
 			return fmt.Sprintf("redirection %q is refused in safe mode: it writes or runs something else", cmd.Redirs[0].Op)
 		}
