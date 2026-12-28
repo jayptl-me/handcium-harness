@@ -540,9 +540,12 @@ func RunCommand(ctx context.Context, command string, timeoutS float64) map[strin
 		t = 100
 	}
 	capS := math.Max(1, math.Min(t, CommandCapS))
-	if Mode == "work" && runtimeGOOS == "darwin" {
+	// On a Mac, safe mode runs under the sandbox too: the gate checks the
+	// words of a command, but only the sandbox sees what the running process
+	// actually opens, so a search or a glob cannot walk around the gate.
+	if (Mode == "work" || Mode == "safe") && runtimeGOOS == "darwin" {
 		if st, err := os.Stat(sandboxExecPath); err != nil || st.IsDir() {
-			return map[string]any{"ok": false, "error": "sandbox-exec is missing; work mode refuses to run commands without it"}
+			return map[string]any{"ok": false, "error": "sandbox-exec is missing; work and safe modes refuse to run commands without it"}
 		}
 		return runOnceWithSandbox(ctx, command, capS, true, nil, true, SandboxProfile())
 	}

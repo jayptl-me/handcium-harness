@@ -462,6 +462,64 @@ func workGate(ctx context.Context, command string) string {
 	return ""
 }
 
+// globReachesProtectedPath says whether a path argument holding shell glob
+// metacharacters would open a protected path once the shell expands it. The
+// gate sees the pattern, the shell picks the files, so the gate checks every
+// file the pattern can name. A pattern that matches nothing is left alone;
+// the command will simply say it found nothing.
+func globReachesProtectedPath(ctx context.Context, candidate string) bool {
+	if !strings.ContainsAny(candidate, "*?[") {
+		return false
+	}
+	expanded := expandUser(candidate)
+	if !filepath.IsAbs(expanded) {
+		wd, err := WorkingDir(ctx)
+		if err != nil {
+			return false
+		}
+		expanded = filepath.Join(wd, expanded)
+	}
+	matches, err := filepath.Glob(expanded)
+	if err != nil {
+		return false
+	}
+	for _, m := range matches {
+		if IsProtectedPath(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// safeModeUnauditableReadWhy refuses the read forms whose reach the safe-mode
+// gate cannot audit: a recursive search walks wherever the tree goes, and
+// ripgrep searches folders by design, so neither can be checked against the
+// protected paths file by file. Reads of named files stay allowed. On a Mac
+// work mode runs the same searches under the sandbox instead.
+func safeModeUnauditableReadWhy(verb string, args []parsedWord) string {
+	switch verb {
+	case "grep":
+		for _, a := range args[1:] {
+			w := a.Value
+			if w == "--recursive" {
+				return `"grep --recursive" is refused in safe mode: it walks into protected folders; search named files, or run in work mode`
+			}
+			if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, "rR") {
+				return `"grep -r/-R" is refused in safe mode: it walks into protected folders; search named files, or run in work mode`
+			}
+		}
+	case "rg":
+		return `"rg" is refused in safe mode: it searches folders recursively; use grep on named files, or run in work mode`
+	case "diff":
+		for _, a := range args[1:] {
+			if a.Value == "-r" || a.Value == "--recursive" {
+				return `"diff -r" is refused in safe mode: it reads whole trees; diff named files`
+			}
+		}
+	}
+	return ""
+}
+
 // running holds every command a door started, so closing the door ends them.
 var running = struct {
 	sync.Mutex

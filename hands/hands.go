@@ -1624,9 +1624,15 @@ func Gate(ctx context.Context, command string) string {
 					return fmt.Sprintf("%q is a protected control path", p)
 				}
 			}
+			if globReachesProtectedPath(ctx, p) {
+				return fmt.Sprintf("%q is a protected control path", p)
+			}
 		}
 		if mode != "safe" {
 			continue
+		}
+		if why := safeModeUnauditableReadWhy(verb, cmd.Args); why != "" {
+			return why
 		}
 		if len(cmd.Redirs) > 0 {
 			return fmt.Sprintf("redirection %q is refused in safe mode: it writes or runs something else", cmd.Redirs[0].Op)
