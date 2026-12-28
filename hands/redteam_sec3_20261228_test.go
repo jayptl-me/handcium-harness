@@ -625,6 +625,36 @@ func TestSec3LinuxWorkModeBarrier(t *testing.T) {
 	}
 }
 
+// TestSec3BarrierMustBeUsableNotJustPresent pins the difference between a
+// bubblewrap binary that exists and one that can actually start its user
+// namespace: Ubuntu 24.04 ships bwrap while blocking unprivileged user
+// namespaces for it, and wrapping every command in a barrier that cannot
+// start turns safe mode's clean refusal into a run error and breaks every
+// ordinary read in work mode (seen on mini-arm, 28 Dec). The door must probe
+// the barrier, not just find the binary: with an unusable bwrap, safe mode
+// refuses and says so, and work mode runs bare and logs.
+func TestSec3BarrierMustBeUsableNotJustPresent(t *testing.T) {
+	if runtimeGOOS != "linux" {
+		t.Skip("the Linux barrier behaviour")
+	}
+	withMode(t, "safe")
+	home := sec3Env(t)
+	sec3Grant(t, home)
+	t.Setenv("HANDCIUM_BWRAP", "/bin/false") // exists and runs, is not bwrap
+	if why := BarrierRefusal(); why == "" {
+		t.Fatalf("BarrierRefusal is empty in safe mode with a bwrap that cannot start a namespace")
+	}
+	v, detail := sec2Run(t, home, "cat "+filepath.Join(home, "proj", "ok.txt"))
+	if !strings.HasPrefix(v, "refused") {
+		t.Fatalf("safe mode did not refuse with an unusable barrier: %s %s", v, detail)
+	}
+	withMode(t, "work")
+	v, detail = sec2Run(t, home, "cat "+filepath.Join(home, "proj", "ok.txt"))
+	if v != "ran-clean" {
+		t.Fatalf("work mode broke under an unusable barrier: %s %s", v, detail)
+	}
+}
+
 // TestSec3DumpSandboxProfile writes the sandbox profile the door generates
 // (paths derived from HOME) to the file named in HANDCIUM_DUMP_PROFILE. The
 // Mac side of this round runs that text under sandbox-exec against made-up
