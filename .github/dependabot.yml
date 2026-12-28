@@ -17,11 +17,9 @@ updates:
       - '/desktop'
     patterns: ['*']
     multi-ecosystem-group: monthly
-    open-pull-requests-limit: 1
     ignore:
       - dependency-name: github.com/chromedp/cdproto
   - package-ecosystem: github-actions
     directory: '/'
     patterns: ['*']
     multi-ecosystem-group: monthly
-    open-pull-requests-limit: 1
