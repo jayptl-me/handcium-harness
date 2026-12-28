@@ -649,25 +649,56 @@ func gitWorkdirFromArgs(ctx context.Context, args []parsedWord, subIdx int) stri
 	return wd
 }
 
-// bwrapPath is the bubblewrap binary when it is installed, else "". Linux has
-// no sandbox-exec; bubblewrap is the OS barrier for safe and work mode there.
-// HANDCIUM_BWRAP=none forces the no-barrier shape (tests, and an operator who
-// wants the refusal instead); the door never passes HANDCIUM_* variables to
-// the commands it runs, so a command cannot set it.
+// bwrapPath is the bubblewrap binary when it is installed AND can start its
+// user namespace, else "". Linux has no sandbox-exec; bubblewrap is the OS
+// barrier for safe and work mode there. Ubuntu 24.04 ships the binary while
+// blocking unprivileged user namespaces for it, so a presence check would
+// wrap every command in a barrier that fails at start: safe mode's refusal
+// would become a run error and work mode would break ordinary reads (red
+// team, mini-arm, 28 Dec). HANDCIUM_BWRAP=none forces the no-barrier shape
+// (tests, and an operator who wants the refusal instead); the door never
+// passes HANDCIUM_* variables to the commands it runs, so a command cannot
+// set it.
 func bwrapPath() string {
 	if runtimeGOOS != "linux" {
 		return ""
 	}
-	if p := strings.TrimSpace(os.Getenv("HANDCIUM_BWRAP")); p != "" {
-		if p == "none" {
+	p := strings.TrimSpace(os.Getenv("HANDCIUM_BWRAP"))
+	switch {
+	case p == "none":
+		return ""
+	case p == "":
+		var err error
+		if p, err = exec.LookPath("bwrap"); err != nil {
 			return ""
 		}
-		return p
 	}
-	if p, err := exec.LookPath("bwrap"); err == nil {
-		return p
+	if !bwrapUsable(p) {
+		return ""
 	}
-	return ""
+	return p
+}
+
+// bwrapUsable probes one bubblewrap binary once and remembers the answer for
+// that path: it must actually start a namespace (--ro-bind / / /bin/true).
+// A binary that merely exists is not a barrier. Keyed by path so tests that
+// change HANDCIUM_BWRAP re-probe.
+var bwrapProbe struct {
+	sync.Mutex
+	path string
+	ok   bool
+	done bool
+}
+
+func bwrapUsable(p string) bool {
+	bwrapProbe.Lock()
+	defer bwrapProbe.Unlock()
+	if bwrapProbe.done && bwrapProbe.path == p {
+		return bwrapProbe.ok
+	}
+	ok := exec.Command(p, "--ro-bind", "/", "/", "/bin/true").Run() == nil
+	bwrapProbe.path, bwrapProbe.ok, bwrapProbe.done = p, ok, true
+	return ok
 }
 
 // linuxBarrierPrefix builds the bubblewrap argv prefix that hides the

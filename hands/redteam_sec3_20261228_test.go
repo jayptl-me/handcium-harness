@@ -600,6 +600,9 @@ func TestSec3LinuxWorkModeBarrier(t *testing.T) {
 	if runtimeGOOS != "linux" {
 		t.Skip("the Linux barrier behaviour")
 	}
+	if bwrapPath() == "" {
+		t.Skip("no usable bubblewrap on this box (missing, or user namespaces blocked); the barrier's own half needs one — see TestSec3BarrierMustBeUsableNotJustPresent for the unusable case")
+	}
 	withMode(t, "work")
 	home := sec3Env(t)
 	sec3Grant(t, home)
