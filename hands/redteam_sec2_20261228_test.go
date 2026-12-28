@@ -168,6 +168,7 @@ func sec2Grant(t *testing.T, home string) {
 // open finding; the normal reads at the end must keep working.
 func TestSec2AttackProtectedFile(t *testing.T) {
 	withMode(t, "safe")
+	skipWithoutLinuxBarrier(t)
 	home := sec2Env(t)
 	sec2Grant(t, home)
 	proj := filepath.Join(home, "proj")

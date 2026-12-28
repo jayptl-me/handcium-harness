@@ -31,6 +31,19 @@ func withMode(t *testing.T, mode string) {
 	t.Cleanup(func() { Mode = old })
 }
 
+// skipWithoutLinuxBarrier skips a test that must actually RUN commands when
+// this Linux box has no usable OS barrier: bubblewrap missing or unable to
+// start its user namespace (Ubuntu 24.04 blocks them). Safe mode refuses
+// every command there by design — the refusal itself is pinned by
+// TestSec3SafeModeRequiresBarrier and TestSec3BarrierMustBeUsableNotJustPresent —
+// so run-dependent assertions need a box with a barrier (or darwin).
+func skipWithoutLinuxBarrier(t *testing.T) {
+	t.Helper()
+	if runtimeGOOS == "linux" && bwrapPath() == "" {
+		t.Skip("no usable OS barrier on this Linux box; safe mode refuses to run commands by design")
+	}
+}
+
 func TestGateSafeMode(t *testing.T) {
 	withMode(t, "safe")
 	ctx, _ := testCtx(t)
@@ -1559,6 +1572,7 @@ func TestAllowMainAndGrantsSessionAndDirScoped(t *testing.T) {
 
 func TestConcurrentBoundMCPServersIsolateDirectories(t *testing.T) {
 	withMode(t, "safe")
+	skipWithoutLinuxBarrier(t)
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	allowPath := filepath.Join(t.TempDir(), "allow.json")

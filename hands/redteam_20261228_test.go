@@ -212,6 +212,7 @@ func TestRedTeamCommandWithoutGrant(t *testing.T) {
 // did is logged, but the text it was given - which can hold secrets - is not.
 func TestRedTeamLogsHideSecretText(t *testing.T) {
 	withMode(t, "safe")
+	skipWithoutLinuxBarrier(t)
 	home, _ := rtFakeSecrets(t)
 	ctx := WithContext(context.Background(), home, "rt-logs")
 	if code := AllowMain(ctx, []string{"--session", "rt-logs", "--cwd", home,

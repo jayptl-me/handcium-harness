@@ -82,6 +82,7 @@ func sec3Grant(t *testing.T, home string) {
 // them green after. The recursive and patch-printing forms must stay refused.
 func TestSec3MustKeepWorking(t *testing.T) {
 	withMode(t, "safe")
+	skipWithoutLinuxBarrier(t)
 	home := sec3Env(t)
 	sec3Grant(t, home)
 	proj := filepath.Join(home, "proj")
