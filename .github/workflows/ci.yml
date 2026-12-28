@@ -96,6 +96,11 @@ jobs:
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 8.24.3 (the action's default) ignores the paths allowlist in the
+          # git-history scan, so the made-up tokens in the test files fail CI;
+          # verified on the box 28 Dec: 8.24.3 reports 8 leaks, 8.30.1 reports
+          # none with the same config.
+          GITLEAKS_VERSION: 8.30.1
   required:
     name: Required checks
     if: always()
