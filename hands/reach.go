@@ -466,7 +466,10 @@ func workGate(ctx context.Context, command string) string {
 // metacharacters would open a protected path once the shell expands it. The
 // gate sees the pattern, the shell picks the files, so the gate checks every
 // file the pattern can name. A pattern that matches nothing is left alone;
-// the command will simply say it found nothing.
+// the command will simply say it found nothing. POSIX shells negate a
+// character class with [!x] while Go's glob only knows [^x], so a [! pattern
+// is checked a second time with Go's negation spelling — verified on the box
+// that dash expands what Go's glob does not see.
 func globReachesProtectedPath(ctx context.Context, candidate string) bool {
 	if !strings.ContainsAny(candidate, "*?[") {
 		return false
@@ -479,13 +482,19 @@ func globReachesProtectedPath(ctx context.Context, candidate string) bool {
 		}
 		expanded = filepath.Join(wd, expanded)
 	}
-	matches, err := filepath.Glob(expanded)
-	if err != nil {
-		return false
+	patterns := []string{expanded}
+	if strings.Contains(expanded, "[!") {
+		patterns = append(patterns, strings.ReplaceAll(expanded, "[!", "[^"))
 	}
-	for _, m := range matches {
-		if IsProtectedPath(m) {
-			return true
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			continue
+		}
+		for _, m := range matches {
+			if IsProtectedPath(m) {
+				return true
+			}
 		}
 	}
 	return false
@@ -495,12 +504,20 @@ func globReachesProtectedPath(ctx context.Context, candidate string) bool {
 // gate cannot audit: a recursive search walks wherever the tree goes, and
 // ripgrep searches folders by design, so neither can be checked against the
 // protected paths file by file. Reads of named files stay allowed. On a Mac
-// work mode runs the same searches under the sandbox instead.
+// work mode runs the same searches under the sandbox instead. GNU grep spells
+// recursion four ways (also --rec… and --directories=recurse, verified on the
+// box) and git show/blame and a patch-mode git log print file content from a
+// repository the gate cannot see into, so all of those are refused too.
 func safeModeUnauditableReadWhy(verb string, args []parsedWord) string {
 	switch verb {
 	case "grep":
 		for _, a := range args[1:] {
 			w := a.Value
+			if strings.HasPrefix(w, "--rec") ||
+				strings.HasPrefix(w, "--directories") ||
+				(w == "-d" || (strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsRune(w, 'd'))) {
+				return `"grep with recursive directory search" is refused in safe mode: it walks into protected folders (-r, -R, -d recurse, --rec*, --directories=* are all recursive); search named files, or run in work mode`
+			}
 			if w == "--recursive" {
 				return `"grep --recursive" is refused in safe mode: it walks into protected folders; search named files, or run in work mode`
 			}
@@ -514,6 +531,21 @@ func safeModeUnauditableReadWhy(verb string, args []parsedWord) string {
 		for _, a := range args[1:] {
 			if a.Value == "-r" || a.Value == "--recursive" {
 				return `"diff -r" is refused in safe mode: it reads whole trees; diff named files`
+			}
+		}
+	case "git":
+		subcmd, subIdx, _ := resolveSubcommand(verb, args)
+		switch subcmd {
+		case "show", "blame":
+			return fmt.Sprintf("'git %s' is refused in safe mode: it prints file content from history or the worktree, which the gate cannot audit against protected paths", subcmd)
+		case "log", "shortlog":
+			for _, a := range args[subIdx+1:] {
+				w := a.Value
+				if strings.HasPrefix(w, "--patch") || w == "--cc" ||
+					(strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") &&
+						strings.ContainsAny(w, "puWL")) {
+					return "'git log in patch mode' is refused in safe mode: it prints file content from history, which the gate cannot audit against protected paths"
+				}
 			}
 		}
 	}

@@ -581,8 +581,11 @@ func Box(ctx context.Context, name, command, action string) map[string]any {
 	}
 	logLine(fmt.Sprintf("box %s: run", alias))
 	started := time.Now()
+	// PermitLocalCommand=no: ssh options win over ~/.ssh/config, so a config
+	// planted in the session folder cannot make ssh itself run a LocalCommand
+	// on this machine and carry a protected file back in the box output.
 	out := RunOnce(ctx, "ssh", CommandCapS, false,
-		[]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=8", alias, command})
+		[]string{"-o", "BatchMode=yes", "-o", "PermitLocalCommand=no", "-o", "ConnectTimeout=8", alias, command})
 	ok, _ := out["ok"].(bool)
 	code, _ := out["exit_code"].(int)
 	logLine(fmt.Sprintf("box %s -> ok=%v exit=%d %.1fs", alias, ok, code, time.Since(started).Seconds()))
