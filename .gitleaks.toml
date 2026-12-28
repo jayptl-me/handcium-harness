@@ -3,4 +3,15 @@ useDefault = true
 
 [[allowlists]]
 description = "Made-up values used by the tests"
-regexes = ['''^abc123def456$''', '''AKIAABCDEFGHIJKLMNOP''']
+regexes = [''^abc123def456$'', ''AKIAABCDEFGHIJKLMNOP'']
+
+# The value regexes above are honoured by gitleaks dir scans but not by the
+# git-history scan CI runs, so the made-up-secret test files are allowlisted
+# by path instead (28 Dec, round 3: they tripped the workflow_dispatch scan).
+[[allowlists]]
+description = "Test fixtures full of made-up secrets"
+paths = [
+  ^core/redact_test\.go$  ,
+  ^internal/lease/lease_test\.go$  ,
+  ^hands/redteam_sec3_20261228_test\.go$  ,
+]
