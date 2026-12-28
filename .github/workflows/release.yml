@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - name: Build pure-Go CLI binary
         env:
           GOOS: ${{ matrix.goos }}
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
           cache-dependency-path: desktop/go.sum
       - name: Install Linux WebKitGTK headers
         if: runner.os == 'Linux'
@@ -132,7 +132,7 @@ jobs:
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
         working-directory: release
-        run: sha256sum * > SHA256SUMS.txt
+        run: sha256sum -- * > SHA256SUMS.txt
       - name: Create draft
         env:
           GH_TOKEN: ${{ github.token }}
