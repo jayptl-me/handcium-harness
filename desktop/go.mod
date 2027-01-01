@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/jayptl-me/handcium-harness v0.0.0
-	github.com/wailsapp/wails/v2 v2.17.4
+	github.com/wailsapp/wails/v2 v2.17.7
 )
 
 require (
